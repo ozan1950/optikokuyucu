@@ -32,7 +32,6 @@
 
       <div id="scanHome">
         <div class="card hero">
-          <label class="examsel">Sınav <select id="scanExam"></select></label>
           <div class="pulse">
             <button id="startLiveBtn" class="scan-btn" aria-label="Kamerayı başlat">
               <svg viewBox="0 0 24 24"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
@@ -158,6 +157,7 @@
     </button>
   </nav>
 
+  <div id="examModal" class="modal" hidden><div class="card modal-box"><h3>Hangi sınavı okuyacaksın?</h3><p class="muted small">Kayıtlı cevap anahtarlarından birini seç.</p><div id="examChoices"></div><button id="examCancel" class="wide">Vazgeç</button></div></div>
   <div id="reviewModal" class="modal" hidden><div id="reviewBox" class="card modal-box"></div></div>
 
   <div id="printArea"></div>

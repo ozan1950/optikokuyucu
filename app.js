@@ -65,7 +65,6 @@
 
   function renderExamSelects() {
     const opts = exams.map((e) => `<option value="${e.id}"${e.id === activeId ? ' selected' : ''}>${esc(e.name || 'Adsız sınav')}</option>`).join('');
-    $('scanExam').innerHTML = opts;
     $('keyExam').innerHTML = opts;
     $('delExamBtn').disabled = exams.length < 2;
   }
@@ -76,8 +75,20 @@
     renderKey();
     updateKeyWarning();
   }
-  $('scanExam').addEventListener('change', (e) => setActive(e.target.value));
   $('keyExam').addEventListener('change', (e) => setActive(e.target.value));
+
+  function pickExam() {
+    $('examChoices').innerHTML = exams.map((e) => {
+      const n = e.key.filter((k) => k >= 0).length;
+      const done = state.results.filter((r) => r.quiz === e.name).length;
+      return `<button class="examopt${e.id === activeId ? ' sel' : ''}" data-id="${e.id}"${n ? '' : ' disabled'}><b>${esc(e.name || 'Adsız sınav')}</b><small>${n ? `${n} soruluk anahtar` : 'Anahtar girilmemiş'}${done ? ` · ${done} kâğıt okundu` : ''}</small></button>`;
+    }).join('');
+    $('examChoices').querySelectorAll('.examopt').forEach((b) => {
+      b.onclick = () => { $('examModal').hidden = true; setActive(b.dataset.id); startLive(); };
+    });
+    $('examModal').hidden = false;
+  }
+  $('examCancel').addEventListener('click', () => { $('examModal').hidden = true; });
   $('newExamBtn').addEventListener('click', () => {
     const copy = exams.length && confirm('Mevcut sınavın cevap anahtarı kopyalansın mı?\n(Tamam: kopyala, İptal: boş başla)');
     const ex = { id: newId(), name: `Sınav ${exams.length + 1}`, key: copy ? [...activeExam().key] : Array(LAYOUT.QUESTION_COUNT).fill(-1) };
@@ -553,7 +564,7 @@
     live.candCount = 0;
   }
 
-  $('startLiveBtn').addEventListener('click', startLive);
+  $('startLiveBtn').addEventListener('click', pickExam);
   $('stopLiveBtn').addEventListener('click', stopLive);
   document.addEventListener('visibilitychange', () => { if (document.hidden) stopLive(); });
 
