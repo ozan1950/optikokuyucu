@@ -2,31 +2,60 @@
   const $ = (id) => document.getElementById(id);
   const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
   const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const DIGITS = LAYOUT.NUMBER_DIGITS;
 
   const state = {
     key: load('key', Array(LAYOUT.QUESTION_COUNT).fill(-1)),
     quizName: load('quizName', ''),
     results: load('results', []),
+    students: load('students', []),
     current: null,
+  };
+
+  const pctColor = (p) => (p >= 70 ? '#16a34a' : p >= 50 ? '#f59e0b' : '#e11d48');
+  const pctClass = (p) => (p >= 70 ? '' : p >= 50 ? 'mid' : 'low');
+  const keyCount = () => state.key.filter((k) => k >= 0).length;
+  const studentOf = (number) => state.students.find((s) => s.number === number);
+  const findDup = (number) => state.results.findIndex((r) => r.number === number && r.quiz === state.quizName);
+
+  const SUBTITLES = {
+    scan: 'Kâğıdı göster, puanı anında gör',
+    key: 'Doğru cevapları işaretle',
+    results: 'Sınıfın başarısını incele',
+    students: 'Öğrenci listeni Excel ile yükle',
+    sheet: 'Cevap kâğıdını yazdır',
   };
 
   // Sekmeler
   document.querySelectorAll('.tabs button').forEach((btn) =>
     btn.addEventListener('click', () => {
+      stopLive();
       document.querySelectorAll('.tabs button, .tab').forEach((e) => e.classList.remove('active'));
       btn.classList.add('active');
       $('tab-' + btn.dataset.tab).classList.add('active');
+      $('subtitle').textContent = SUBTITLES[btn.dataset.tab];
       if (btn.dataset.tab === 'results') renderResults();
+      if (btn.dataset.tab === 'students') renderStudents();
       if (btn.dataset.tab === 'scan') updateKeyWarning();
+      window.scrollTo({ top: 0 });
     })
   );
 
-  const keyCount = () => state.key.filter((k) => k >= 0).length;
-  function updateKeyWarning() { $('keyWarning').hidden = keyCount() > 0; }
+  function updateKeyWarning() {
+    $('keyWarning').hidden = keyCount() > 0;
+    const chip = (ok, text) => `<span class="chip${ok ? '' : ' off'}">${esc(text)}</span>`;
+    $('setupChips').innerHTML =
+      chip(keyCount() > 0, keyCount() ? `Anahtar: ${keyCount()} soru` : 'Anahtar girilmedi') +
+      chip(state.students.length > 0, state.students.length ? `${state.students.length} öğrenci` : 'Öğrenci listesi yok') +
+      chip(!!state.quizName, state.quizName || 'Quiz adı yok');
+  }
 
   // Anahtar
   function renderKey() {
     $('quizName').value = state.quizName;
+    $('keyBar').style.width = (keyCount() / LAYOUT.QUESTION_COUNT) * 100 + '%';
+    $('keyProgress').textContent = `${keyCount()} / ${LAYOUT.QUESTION_COUNT} soru girildi. Doğru şıkka dokun, tekrar dokunursan seçim kalkar.`;
     $('keyGrid').innerHTML = '';
     LAYOUT.questions.forEach((q, i) => {
       const row = document.createElement('div');
@@ -46,19 +75,66 @@
       $('keyGrid').appendChild(row);
     });
   }
-  $('quizName').addEventListener('input', (e) => { state.quizName = e.target.value; save('quizName', state.quizName); });
+  $('quizName').addEventListener('input', (e) => { state.quizName = e.target.value; save('quizName', state.quizName); updateKeyWarning(); });
 
-  const pctColor = (p) => (p >= 70 ? '#16a34a' : p >= 50 ? '#f59e0b' : '#e11d48');
-  const pctClass = (p) => (p >= 70 ? '' : p >= 50 ? 'mid' : 'low');
-
-  // Puanlama
+  // Puanlama ve kayıt
   function grade(answers) {
     let correct = 0;
     answers.forEach((a, i) => { if (state.key[i] >= 0 && a === state.key[i]) correct++; });
     return { correct, total: keyCount() };
   }
 
-  // Tarama
+  function addResult(answers, number) {
+    const { correct, total } = grade(answers);
+    const st = studentOf(number);
+    const entry = {
+      number,
+      name: st ? st.name : '',
+      cls: st ? st.cls : '',
+      correct,
+      total,
+      answers,
+      quiz: state.quizName,
+      time: new Date().toISOString(),
+    };
+    const dup = findDup(number);
+    if (dup >= 0) state.results.splice(dup, 1);
+    state.results.unshift(entry);
+    save('results', state.results);
+    return entry;
+  }
+
+  function drawMarks(ctx, res) {
+    ctx.lineWidth = Math.max(2, res.width / 400);
+    const pxPerMm = Math.abs(res.project(1, 0)[0] - res.project(0, 0)[0]) || 6;
+    LAYOUT.questions.forEach((q, i) => {
+      const a = res.answers[i];
+      const k = state.key[i];
+      q.bubbles.forEach((b, bi) => {
+        let color = null;
+        if (k >= 0 && bi === k && a !== k) color = '#16a34a';
+        if (a === bi) color = k < 0 ? '#2563eb' : a === k ? '#16a34a' : '#dc2626';
+        if (a === -2) color = '#f59e0b';
+        if (!color) return;
+        const [px, py] = res.project(b.x, b.y);
+        ctx.strokeStyle = color;
+        ctx.beginPath();
+        ctx.arc(px, py, pxPerMm * LAYOUT.Q_RADIUS * 1.15, 0, Math.PI * 2);
+        ctx.stroke();
+      });
+    });
+  }
+
+  function drawQuad(ctx, res, color) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(3, res.width / 300);
+    ctx.beginPath();
+    res.corners.forEach((c, i) => (i ? ctx.lineTo(c.x, c.y) : ctx.moveTo(c.x, c.y)));
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  // Fotoğraftan okuma (yedek yöntem)
   $('photoInput').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     e.target.value = '';
@@ -84,8 +160,13 @@
       ? `<div class="ring" style="--p:${pct};--c:${pctColor(pct)}"><div><b>${correct}</b><small>/ ${total}</small></div></div><div class="score-label">%${pct} başarı</div>`
       : '<div class="muted">Anahtar girilmedi</div>';
     $('studentNumber').value = res.number;
-    $('studentName').value = '';
-    drawOverlay(res, img);
+    updateStudentLabel();
+    const c = $('overlay');
+    c.width = res.width;
+    c.height = res.height;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(img, 0, 0, res.width, res.height);
+    drawMarks(ctx, res);
 
     $('detail').innerHTML = res.answers.map((a, i) => {
       const k = state.key[i];
@@ -98,66 +179,295 @@
     $('scanResult').scrollIntoView({ behavior: 'smooth' });
   }
 
-  function drawOverlay(res, img) {
-    const c = $('overlay');
-    c.width = res.width;
-    c.height = res.height;
-    const ctx = c.getContext('2d');
-    ctx.drawImage(img, 0, 0, res.width, res.height);
-    ctx.lineWidth = Math.max(2, res.width / 400);
-    const radius = (mm) => Math.abs(res.project(mm, 0)[0] - res.project(0, 0)[0]) || 6;
-    LAYOUT.questions.forEach((q, i) => {
-      const a = res.answers[i];
-      const k = state.key[i];
-      q.bubbles.forEach((b, bi) => {
-        const [px, py] = res.project(b.x, b.y);
-        const r = radius(1) * LAYOUT.Q_RADIUS;
-        let color = null;
-        if (k >= 0 && bi === k && a !== k) color = '#16a34a'; // doğru cevap
-        if (a === bi) color = k < 0 ? '#2563eb' : a === k ? '#16a34a' : '#dc2626';
-        if (a === -2) color = '#f59e0b';
-        if (!color) return;
-        ctx.strokeStyle = color;
-        ctx.beginPath();
-        ctx.arc(px, py, r * 1.15, 0, Math.PI * 2);
-        ctx.stroke();
-      });
-    });
+  function updateStudentLabel() {
+    const n = $('studentNumber').value.trim();
+    const st = studentOf(n);
+    $('studentLabel').textContent = st ? `${st.name} · ${st.cls}` : n.length === DIGITS ? 'Listede yok' : '';
   }
+  $('studentNumber').addEventListener('input', updateStudentLabel);
 
   $('saveBtn').addEventListener('click', () => {
     const cur = state.current;
     if (!cur) return;
-    const { correct, total } = grade(cur.res.answers);
-    state.results.unshift({
-      number: $('studentNumber').value.trim(),
-      name: $('studentName').value.trim(),
-      correct,
-      total,
-      answers: cur.res.answers,
-      quiz: state.quizName,
-      time: new Date().toISOString(),
-    });
-    save('results', state.results);
+    const number = $('studentNumber').value.trim();
+    if (!/^\d+$/.test(number) || number.length !== DIGITS) return alert(`Öğrenci numarası ${DIGITS} haneli olmalı.`);
+    if (findDup(number) >= 0 && !confirm('Bu numara daha önce okundu. Üzerine yazılsın mı?')) return;
+    addResult(cur.res.answers, number);
     $('scanResult').hidden = true;
     state.current = null;
     window.scrollTo(0, 0);
   });
 
+  // Canlı kamera
+  const live = { stream: null, running: false, paused: false, candSig: null, candCount: 0, doneSig: null, doneNumber: null, lost: 0, session: 0, audio: null, wake: null };
+  const STABLE_FRAMES = 4;
+
+  function beep(ok) {
+    try {
+      live.audio = live.audio || new (window.AudioContext || window.webkitAudioContext)();
+      const o = live.audio.createOscillator();
+      const g = live.audio.createGain();
+      o.frequency.value = ok ? 880 : 300;
+      g.gain.value = 0.15;
+      o.connect(g).connect(live.audio.destination);
+      o.start();
+      o.stop(live.audio.currentTime + (ok ? 0.12 : 0.3));
+    } catch { /* ses desteklenmiyor */ }
+    if (navigator.vibrate) navigator.vibrate(ok ? 60 : [120, 60, 120]);
+  }
+
+  async function startLive() {
+    $('scanError').hidden = true;
+    if (!keyCount()) { updateKeyWarning(); return showError('Önce Anahtar sekmesinden cevap anahtarını gir.'); }
+    if (!navigator.mediaDevices?.getUserMedia) return showError('Bu tarayıcıda kamera desteklenmiyor (https gerekir).');
+    try {
+      live.stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+        audio: false,
+      });
+    } catch {
+      return showError('Kamera açılamadı. Tarayıcıda kamera iznini ver.');
+    }
+    const video = $('liveVideo');
+    video.srcObject = live.stream;
+    await video.play();
+    live.running = true;
+    live.paused = false;
+    Object.assign(live, { candSig: null, candCount: 0, doneSig: null, doneNumber: null, lost: 0, scanned: 0 });
+    live.session++;
+    $('livePanel').hidden = false;
+    $('scanHome').hidden = true;
+    $('scanResult').hidden = true;
+    setStatus('Kâğıdı kameraya göster', '');
+    updateLiveCount();
+    beep(true);
+    try { live.wake = await navigator.wakeLock?.request('screen'); } catch { /* isteğe bağlı */ }
+    tick(live.session);
+  }
+
+  function stopLive() {
+    if (!live.running) return;
+    live.running = false;
+    live.session++;
+    live.stream?.getTracks().forEach((t) => t.stop());
+    live.stream = null;
+    live.wake?.release?.().catch(() => {});
+    $('liveVideo').srcObject = null;
+    $('livePanel').hidden = true;
+    $('scanHome').hidden = false;
+    closeAlert();
+  }
+
+  function setStatus(text, tone) {
+    const el = $('liveStatus');
+    el.textContent = text;
+    el.className = 'live-status ' + tone;
+  }
+
+  function updateLiveCount() { $('liveCount').textContent = live.scanned || 0; }
+
+  function tick(session) {
+    if (!live.running || session !== live.session) return;
+    const t0 = performance.now();
+    const video = $('liveVideo');
+    if (!live.paused && video.videoWidth) handleFrame(Scanner.scan(video, { maxSide: 1280 }));
+    setTimeout(() => tick(session), Math.max(60, 200 - (performance.now() - t0)));
+  }
+
+  function handleFrame(res) {
+    const overlay = $('liveOverlay');
+    overlay.width = res.width;
+    overlay.height = res.height;
+    const ctx = overlay.getContext('2d');
+    if (!res.ok) {
+      live.candSig = null;
+      live.candCount = 0;
+      $('liveBox').className = 'livebox searching';
+      if (++live.lost >= 8) {
+        live.doneSig = null;
+        live.doneNumber = null;
+        setStatus('Kâğıdı kameraya göster', '');
+      }
+      return;
+    }
+    live.lost = 0;
+    $('liveBox').className = 'livebox found';
+    const sig = res.answers.join(',') + '|' + res.number;
+    live.candCount = sig === live.candSig ? live.candCount + 1 : 1;
+    live.candSig = sig;
+
+    const done = sig === live.doneSig || (res.number && res.number === live.doneNumber);
+    drawQuad(ctx, res, done ? '#16a34a' : '#f59e0b');
+    drawMarks(ctx, res);
+
+    if (done) return setStatus('✓ Okundu — sıradaki kâğıdı göster', 'ok');
+    if (live.candCount < STABLE_FRAMES) return setStatus('Okunuyor… sabit tut', '');
+    accept(res, sig);
+  }
+
+  function accept(res, sig) {
+    live.doneSig = sig;
+    const g = grade(res.answers);
+    const score = `${g.correct}/${g.total}`;
+    if (!res.number) {
+      beep(false);
+      return openAlert({
+        title: 'Öğrenci numarası okunamadı',
+        text: `Puan: ${score}. Numara eksik veya bir sütunda birden fazla daire boyanmış. Numarayı yazıp kaydedebilirsin.`,
+        input: true,
+        actions: [
+          { label: 'Kaydet', primary: true, needsNumber: true, fn: (num) => finalize(res, num, g, true) },
+          { label: 'Atla', fn: () => {} },
+        ],
+      });
+    }
+    finalize(res, res.number, g, false);
+  }
+
+  function finalize(res, number, g, manual) {
+    const dup = findDup(number);
+    if (dup >= 0 && !(live.doneNumber === number)) {
+      const prev = state.results[dup];
+      beep(false);
+      return openAlert({
+        title: 'Bu numara zaten okundu',
+        text: `No ${number}${prev.name ? ' · ' + prev.name : ''} — önceki puan ${prev.correct}/${prev.total}, yeni puan ${g.correct}/${g.total}.`,
+        actions: [
+          { label: 'Üzerine yaz', primary: true, fn: () => commit(res, number, g) },
+          { label: 'Atla', fn: () => {} },
+        ],
+      });
+    }
+    if (state.students.length && !studentOf(number)) {
+      beep(false);
+      return openAlert({
+        title: 'Numara listede yok',
+        text: `No ${number} öğrenci listesinde bulunamadı (puan ${g.correct}/${g.total}). Numara yanlış boyanmış olabilir.`,
+        actions: [
+          { label: 'Yine de kaydet', primary: true, fn: () => commit(res, number, g) },
+          { label: 'Atla', fn: () => {} },
+        ],
+      });
+    }
+    commit(res, number, g);
+  }
+
+  function commit(res, number, g) {
+    const entry = addResult(res.answers, number);
+    live.doneNumber = number;
+    live.scanned = (live.scanned || 0) + 1;
+    updateLiveCount();
+    beep(true);
+    const pct = g.total ? Math.round((g.correct / g.total) * 100) : 0;
+    const toast = $('liveToast');
+    toast.innerHTML = `<b>${g.correct}/${g.total}</b><span>${esc(entry.name || 'No ' + number)}</span><small>${entry.cls ? esc(entry.cls) + ' · ' : ''}%${pct}</small>`;
+    toast.style.setProperty('--c', pctColor(pct));
+    toast.hidden = false;
+    clearTimeout(live.toastTimer);
+    live.toastTimer = setTimeout(() => { toast.hidden = true; }, 2500);
+    setStatus('✓ Kaydedildi — sıradaki kâğıdı göster', 'ok');
+    if (pct >= 90) confetti();
+  }
+
+  function confetti() {
+    const box = $('confetti');
+    const colors = ['#fbbf24', '#f472b6', '#a78bfa', '#34d399', '#60a5fa'];
+    box.innerHTML = Array.from({ length: 34 }, () =>
+      `<i style="left:${Math.random() * 100}%;background:${colors[Math.floor(Math.random() * colors.length)]};animation-delay:${(Math.random() * 0.5).toFixed(2)}s"></i>`
+    ).join('');
+    setTimeout(() => { box.innerHTML = ''; }, 2600);
+  }
+
+  function openAlert({ title, text, input, actions }) {
+    live.paused = true;
+    const box = $('liveAlert');
+    box.innerHTML = `<b>${esc(title)}</b><p>${esc(text)}</p>`;
+    let field = null;
+    if (input) {
+      field = document.createElement('input');
+      field.inputMode = 'numeric';
+      field.maxLength = DIGITS;
+      field.placeholder = `${DIGITS} haneli numara`;
+      box.appendChild(field);
+    }
+    const row = document.createElement('div');
+    row.className = 'row';
+    actions.forEach((a) => {
+      const btn = document.createElement('button');
+      btn.textContent = a.label;
+      if (a.primary) btn.className = 'primary';
+      btn.onclick = () => {
+        let num;
+        if (a.needsNumber) {
+          num = field.value.trim();
+          if (!/^\d+$/.test(num) || num.length !== DIGITS) { field.focus(); return field.classList.add('invalid'); }
+        }
+        closeAlert();
+        a.fn(num);
+      };
+      row.appendChild(btn);
+    });
+    box.appendChild(row);
+    box.hidden = false;
+    setStatus('Uyarı — bir seçim yap', 'warn');
+  }
+
+  function closeAlert() {
+    $('liveAlert').hidden = true;
+    live.paused = false;
+    live.candSig = null;
+    live.candCount = 0;
+  }
+
+  $('startLiveBtn').addEventListener('click', startLive);
+  $('stopLiveBtn').addEventListener('click', stopLive);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopLive(); });
+
   // Sonuçlar
+  function renderInsights(list, pcts) {
+    if (!list.length) { $('insights').innerHTML = ''; return; }
+    const labels = ['0-39', '40-59', '60-79', '80-89', '90-100'];
+    const bins = [0, 0, 0, 0, 0];
+    pcts.forEach((p) => { bins[p < 40 ? 0 : p < 60 ? 1 : p < 80 ? 2 : p < 90 ? 3 : 4]++; });
+    const maxBin = Math.max(...bins);
+    const hist = bins.map((n, i) => `<div>${n}<i style="height:${(n / maxBin) * 80}%"></i>${labels[i]}</div>`).join('');
+
+    // Soru bazında yanlış oranı (yalnızca anahtarı olan sorular)
+    const wrongRates = LAYOUT.questions
+      .map((q, i) => {
+        if (state.key[i] < 0) return null;
+        const wrong = list.filter((r) => r.answers[i] !== state.key[i]).length;
+        return { num: q.num, rate: wrong / list.length };
+      })
+      .filter((x) => x && x.rate > 0)
+      .sort((a, b) => b.rate - a.rate)
+      .slice(0, 5);
+    const hard = wrongRates.length
+      ? wrongRates.map((q) => `<div class="bar"><span>S${q.num}</span><div class="track"><i style="width:${q.rate * 100}%"></i></div><span>%${Math.round(q.rate * 100)}</span></div>`).join('')
+      : '<p class="muted small">Henüz yanlış yapılan soru yok.</p>';
+
+    $('insights').innerHTML =
+      `<div class="card insight"><h3>Not dağılımı</h3><div class="hist">${hist}</div></div>` +
+      `<div class="card insight"><h3>En çok yanlış yapılan sorular</h3>${hard}</div>`;
+  }
+
   function renderResults() {
     const list = state.results;
-    const avg = list.length ? list.reduce((s, r) => s + (r.total ? r.correct / r.total : 0), 0) / list.length : 0;
+    const pcts = list.map((r) => (r.total ? (r.correct / r.total) * 100 : 0));
+    const avg = pcts.length ? pcts.reduce((a, b) => a + b, 0) / pcts.length : 0;
     $('summary').innerHTML = list.length
-      ? `<div class="stat"><b>${list.length}</b><span>Okunan kâğıt</span></div><div class="stat"><b>%${Math.round(avg * 100)}</b><span>Sınıf ortalaması</span></div>`
+      ? `<div class="stat"><b>${list.length}</b><span>Okunan kâğıt</span></div><div class="stat"><b>%${Math.round(avg)}</b><span>Ortalama</span></div><div class="stat"><b>%${Math.round(Math.max(...pcts))}</b><span>En yüksek</span></div>`
       : '<div class="empty">Henüz kayıtlı kâğıt yok.<br>Tara sekmesinden başla.</div>';
+    renderInsights(list, pcts);
     $('resultList').innerHTML = '';
     list.forEach((r, i) => {
       const div = document.createElement('div');
       div.className = 'result';
-      const who = [r.number && `No ${r.number}`, r.name].filter(Boolean).join(' · ') || 'Numarasız';
+      const st = studentOf(r.number);
+      const name = r.name || (st && st.name) || '';
+      const cls = r.cls || (st && st.cls) || '';
       const pct = r.total ? Math.round((r.correct / r.total) * 100) : 0;
-      div.innerHTML = `<div class="badge ${pctClass(pct)}">${pct}</div><div class="who"><b>${who}</b><small>${r.quiz || 'Quiz'}</small></div><span class="score-text">${r.correct}/${r.total}</span>`;
+      div.innerHTML = `<div class="badge ${pctClass(pct)}">${pct}</div><div class="who"><b>${esc(name || 'Adsız öğrenci')}</b><small>No ${esc(r.number || '—')}${cls ? ' · ' + esc(cls) : ''} · ${esc(r.quiz || 'Quiz')}</small></div><span class="score-text">${r.correct}/${r.total}</span>`;
       const del = document.createElement('button');
       del.className = 'del';
       del.textContent = '✕';
@@ -175,19 +485,109 @@
     }
   });
 
-  $('csvBtn').addEventListener('click', () => {
-    const esc = (s) => `"${String(s ?? '').replace(/"/g, '""')}"`;
-    const head = ['Quiz', 'Numara', 'Ad', 'Doğru', 'Toplam', ...LAYOUT.questions.map((q) => 'S' + q.num)];
-    const lines = [head.map(esc).join(';')];
-    state.results.forEach((r) => {
-      const ans = r.answers.map((a) => (a === -1 ? '' : a === -2 ? '*' : LAYOUT.CHOICES[a]));
-      lines.push([r.quiz, r.number, r.name, r.correct, r.total, ...ans].map(esc).join(';'));
-    });
-    const blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+  function downloadWorkbook(wb, name) {
+    const data = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'sonuclar.csv';
+    a.href = URL.createObjectURL(new Blob([data], { type: 'application/octet-stream' }));
+    a.download = name;
+    document.body.appendChild(a);
     a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+
+  $('csvBtn').textContent = 'Excel indir';
+  $('csvBtn').addEventListener('click', () => {
+    const head = ['Quiz', 'Numara', 'Ad Soyad', 'Sınıf', 'Doğru', 'Toplam', ...LAYOUT.questions.map((q) => 'S' + q.num)];
+    const rows = state.results.map((r) => {
+      const st = studentOf(r.number);
+      const ans = r.answers.map((a) => (a === -1 ? '' : a === -2 ? '*' : LAYOUT.CHOICES[a]));
+      return [r.quiz, r.number, r.name || (st && st.name) || '', r.cls || (st && st.cls) || '', r.correct, r.total, ...ans];
+    });
+    const sheet = XLSX.utils.aoa_to_sheet([head, ...rows]);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, sheet, 'Sonuçlar');
+    downloadWorkbook(wb, 'sonuclar.xlsx');
+  });
+
+  // Öğrenciler
+  function normalizeNumber(v) {
+    const s = String(v ?? '').trim().replace(/\s/g, '');
+    return /^\d{1,6}$/.test(s) ? s.padStart(DIGITS, '0') : null;
+  }
+
+  function importRows(rows) {
+    const first = String(rows[0]?.[0] ?? '').toLowerCase();
+    const body = /numara|no\b|öğrenci/.test(first) && !/^\d/.test(first) ? rows.slice(1) : rows;
+    const errors = [];
+    const seen = new Set();
+    let added = 0, updated = 0;
+    body.forEach((r, i) => {
+      const line = i + (body === rows ? 1 : 2);
+      if (!r || r.every((c) => String(c ?? '').trim() === '')) return;
+      const number = normalizeNumber(r[0]);
+      const name = String(r[1] ?? '').trim();
+      const cls = String(r[2] ?? '').trim();
+      if (!number) return errors.push(`Satır ${line}: numara ${DIGITS} haneli bir sayı olmalı (${r[0] ?? 'boş'})`);
+      if (!name) return errors.push(`Satır ${line}: ad soyad boş`);
+      if (seen.has(number)) return errors.push(`Satır ${line}: ${number} numarası dosyada tekrar ediyor`);
+      seen.add(number);
+      const idx = state.students.findIndex((s) => s.number === number);
+      if (idx >= 0) { state.students[idx] = { number, name, cls }; updated++; }
+      else { state.students.push({ number, name, cls }); added++; }
+    });
+    state.students.sort((a, b) => a.number.localeCompare(b.number));
+    save('students', state.students);
+    return { added, updated, errors };
+  }
+
+  $('templateBtn').addEventListener('click', () => {
+    const sheet = XLSX.utils.aoa_to_sheet([
+      ['Numara', 'Ad Soyad', 'Sınıf'],
+      ['000001', 'Ayşe Yılmaz', '4-A'],
+      ['000002', 'Mehmet Demir', '4-A'],
+    ]);
+    sheet['!cols'] = [{ wch: 12 }, { wch: 28 }, { wch: 10 }];
+    ['A2', 'A3'].forEach((a) => { sheet[a].t = 's'; });
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, sheet, 'Öğrenciler');
+    downloadWorkbook(wb, 'ogrenci-sablonu.xlsx');
+  });
+
+  $('rosterInput').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    const out = $('importReport');
+    try {
+      const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+      const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' });
+      const { added, updated, errors } = importRows(rows);
+      out.className = 'notice' + (errors.length ? '' : ' ok');
+      out.innerHTML = `<span><b>${added}</b> öğrenci eklendi, <b>${updated}</b> güncellendi.` +
+        (errors.length ? `<br><b>${errors.length} satır atlandı:</b><br>${errors.slice(0, 8).map(esc).join('<br>')}${errors.length > 8 ? '<br>…' : ''}` : '') + '</span>';
+    } catch {
+      out.className = 'notice error';
+      out.textContent = 'Dosya okunamadı. Şablondaki .xlsx biçimini kullan.';
+    }
+    out.hidden = false;
+    renderStudents();
+  });
+
+  function renderStudents() {
+    $('studentCount').textContent = state.students.length;
+    $('studentList').innerHTML = state.students.length
+      ? state.students.map((s) => `<div class="result"><div class="badge idb">${esc(s.number.slice(-3))}</div><div class="who"><b>${esc(s.name)}</b><small>No ${esc(s.number)}${s.cls ? ' · ' + esc(s.cls) : ''}</small></div></div>`).join('')
+      : '<div class="empty">Henüz öğrenci yok.<br>Şablonu indirip doldur ve yükle.</div>';
+  }
+
+  $('clearStudentsBtn').addEventListener('click', () => {
+    if (state.students.length && confirm('Tüm öğrenci listesi silinsin mi? (Sonuçlar silinmez)')) {
+      state.students = [];
+      save('students', state.students);
+      $('importReport').hidden = true;
+      renderStudents();
+    }
   });
 
   // Kâğıt
@@ -199,6 +599,7 @@
   });
 
   renderKey();
+  renderStudents();
   updateKeyWarning();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

@@ -2,14 +2,15 @@
 const LAYOUT = (() => {
   const QUESTION_COUNT = 20;
   const CHOICES = ['A', 'B', 'C', 'D'];
-  const MARKER_SIZE = 10;
-  // Sıra: sol-üst, sağ-üst, sağ-alt, sol-alt (merkez noktaları)
+  // Sıra: sol-üst, sağ-üst, sağ-alt, sol-alt (merkez noktaları). Sol-üst kare daha büyüktür; kâğıdın yönü böyle anlaşılır.
   const MARKERS = [[15, 15], [195, 15], [195, 282], [15, 282]];
+  const MARKER_SIZES = [14, 10, 10, 10];
   const Q_RADIUS = 3.2;
   const D_RADIUS = 2.8;
+  const NUMBER_DIGITS = 6;
 
-  const digitCols = [150, 166].map((x) =>
-    Array.from({ length: 10 }, (_, d) => ({ digit: d, x, y: 46 + d * 6.2 }))
+  const digitCols = Array.from({ length: NUMBER_DIGITS }, (_, i) =>
+    Array.from({ length: 10 }, (_, d) => ({ digit: d, x: 133 + i * 10, y: 46 + d * 6.2 }))
   );
 
   const questions = Array.from({ length: QUESTION_COUNT }, (_, i) => {
@@ -25,7 +26,7 @@ const LAYOUT = (() => {
     };
   });
 
-  return { QUESTION_COUNT, CHOICES, MARKERS, MARKER_SIZE, Q_RADIUS, D_RADIUS, digitCols, questions };
+  return { QUESTION_COUNT, CHOICES, MARKERS, MARKER_SIZES, Q_RADIUS, D_RADIUS, NUMBER_DIGITS, digitCols, questions };
 })();
 
 function renderSheetSVG(title) {
@@ -36,24 +37,22 @@ function renderSheetSVG(title) {
       `<text x="${x}" y="${y}" font-size="${size}" text-anchor="${anchor}" font-weight="${weight}" font-family="Arial, sans-serif">${s}</text>`
     );
 
-  L.MARKERS.forEach(([x, y]) =>
-    parts.push(
-      `<rect x="${x - L.MARKER_SIZE / 2}" y="${y - L.MARKER_SIZE / 2}" width="${L.MARKER_SIZE}" height="${L.MARKER_SIZE}" fill="#000"/>`
-    )
-  );
+  L.MARKERS.forEach(([x, y], i) => {
+    const s = L.MARKER_SIZES[i];
+    parts.push(`<rect x="${x - s / 2}" y="${y - s / 2}" width="${s}" height="${s}" fill="#000"/>`);
+  });
 
   text(105, 27, title || 'CEVAP KAĞIDI', 6, 'middle', 'bold');
   text(25, 44, 'Ad Soyad:', 4);
-  parts.push('<line x1="25" y1="48" x2="130" y2="48" stroke="#000" stroke-width="0.3"/>');
+  parts.push('<line x1="25" y1="48" x2="112" y2="48" stroke="#000" stroke-width="0.3"/>');
   text(25, 60, 'Sınıf:', 4);
-  parts.push('<line x1="38" y1="60" x2="70" y2="60" stroke="#000" stroke-width="0.3"/>');
-  text(78, 60, 'Tarih:', 4);
-  parts.push('<line x1="91" y1="60" x2="130" y2="60" stroke="#000" stroke-width="0.3"/>');
+  parts.push('<line x1="38" y1="60" x2="64" y2="60" stroke="#000" stroke-width="0.3"/>');
+  text(70, 60, 'Tarih:', 4);
+  parts.push('<line x1="83" y1="60" x2="112" y2="60" stroke="#000" stroke-width="0.3"/>');
 
-  text(158, 36, 'NUMARA', 4, 'middle', 'bold');
-  text(150, 41, 'Onlar', 2.6, 'middle');
-  text(166, 41, 'Birler', 2.6, 'middle');
-  L.digitCols[0].forEach((b) => text(141, b.y + 1, b.digit, 3, 'middle'));
+  const noMid = (L.digitCols[0][0].x + L.digitCols[L.NUMBER_DIGITS - 1][0].x) / 2;
+  text(noMid, 38, 'ÖĞRENCİ NUMARASI', 4, 'middle', 'bold');
+  L.digitCols[0].forEach((b) => text(L.digitCols[0][0].x - 9, b.y + 1, b.digit, 3, 'middle'));
   L.digitCols.forEach((col) =>
     col.forEach((b) =>
       parts.push(`<circle cx="${b.x}" cy="${b.y}" r="${L.D_RADIUS}" fill="none" stroke="#000" stroke-width="0.35"/>`)

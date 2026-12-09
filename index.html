@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#4f46e5">
+  <meta name="theme-color" content="#4338ca">
   <title>Optik Okuyucu</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg">
@@ -11,10 +11,13 @@
 </head>
 <body>
   <header class="topbar">
-    <img src="icon.svg" alt="" class="logo">
-    <div>
-      <h1>Optik Okuyucu</h1>
-      <p>Quiz kâğıtlarını saniyeler içinde puanla</p>
+    <span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span>
+    <div class="brand">
+      <img src="icon.svg" alt="" class="logo">
+      <div>
+        <h1>Optik Okuyucu</h1>
+        <p id="subtitle">Kâğıdı göster, puanı anında gör</p>
+      </div>
     </div>
   </header>
 
@@ -25,19 +28,42 @@
         <span>Önce <b>Anahtar</b> sekmesinden cevap anahtarını gir.</span>
       </p>
 
-      <div class="card hero">
-        <label class="scan-btn">
-          <svg viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-          <input id="photoInput" type="file" accept="image/*" capture="environment" hidden>
-        </label>
-        <h2>Kâğıdı Tara</h2>
-        <p class="muted">Fotoğraf çek, puanı hemen gör</p>
+      <div id="scanHome">
+        <div class="card hero">
+          <div class="pulse">
+            <button id="startLiveBtn" class="scan-btn" aria-label="Kamerayı başlat">
+              <svg viewBox="0 0 24 24"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+            </button>
+          </div>
+          <h2>Kamerayı Başlat</h2>
+          <p class="muted">Kâğıdı kameraya göster; puan otomatik okunur ve kaydedilir</p>
+          <label class="linkbtn">veya tek fotoğraftan oku<input id="photoInput" type="file" accept="image/*" capture="environment" hidden></label>
+        </div>
+
+        <div id="setupChips" class="chips"></div>
+
+        <div class="card tips">
+          <h3>Nasıl çalışır?</h3>
+          <div><span>1</span><p>Kâğıdı düz tut; <b>4 köşedeki siyah kareler</b> görünsün</p></div>
+          <div><span>2</span><p>Bir saniye sabit tut, <b>bip sesini</b> bekle</p></div>
+          <div><span>3</span><p>Sıradaki kâğıdı göster, <b>otomatik devam eder</b></p></div>
+        </div>
       </div>
 
-      <div class="card tips">
-        <div><span>1</span>Kâğıdı düz zemine koy</div>
-        <div><span>2</span>4 köşedeki siyah kareler görünsün</div>
-        <div><span>3</span>Telefonu kâğıda dik tut, iyi ışıkta çek</div>
+      <div id="livePanel" hidden>
+        <div class="livebox searching" id="liveBox">
+          <video id="liveVideo" playsinline muted></video>
+          <canvas id="liveOverlay"></canvas>
+          <div class="vf"><i></i><i></i><i></i><i></i><u></u></div>
+          <div id="liveStatus" class="live-status"></div>
+          <div id="liveToast" class="live-toast" hidden></div>
+          <div id="confetti" class="confetti"></div>
+        </div>
+        <div id="liveAlert" class="card alert" hidden></div>
+        <div class="live-actions">
+          <div class="stat"><b id="liveCount">0</b><span>Bu oturumda okunan</span></div>
+          <button id="stopLiveBtn" class="danger">Kamerayı kapat</button>
+        </div>
       </div>
 
       <div id="scanResult" hidden>
@@ -48,10 +74,8 @@
           <canvas id="overlay"></canvas>
         </div>
         <div class="card">
-          <div class="row">
-            <label>Numara <input id="studentNumber" inputmode="numeric" maxlength="2" placeholder="--"></label>
-            <label>Ad (isteğe bağlı) <input id="studentName" placeholder="Öğrenci adı"></label>
-          </div>
+          <label>Öğrenci numarası (6 hane) <input id="studentNumber" inputmode="numeric" maxlength="6" placeholder="------"></label>
+          <p id="studentLabel" class="muted small"></p>
           <div id="detail" class="detail"></div>
         </div>
         <button id="saveBtn" class="primary">Sonucu Kaydet</button>
@@ -62,18 +86,34 @@
     <section id="tab-key" class="tab">
       <div class="card">
         <label>Quiz adı <input id="quizName" placeholder="Örn. Unit 3 Quiz"></label>
-        <p class="muted small">Doğru şıkka dokun. Tekrar dokunursan seçim kalkar.</p>
+        <div class="progress"><div id="keyBar"></div></div>
+        <p id="keyProgress" class="muted small"></p>
       </div>
       <div id="keyGrid" class="keygrid"></div>
     </section>
 
     <section id="tab-results" class="tab">
       <div id="summary" class="stats"></div>
+      <div id="insights"></div>
       <div id="resultList"></div>
       <div class="row actions">
-        <button id="csvBtn">CSV indir</button>
+        <button id="csvBtn">Excel indir</button>
         <button id="clearBtn" class="danger">Tümünü sil</button>
       </div>
+    </section>
+
+    <section id="tab-students" class="tab">
+      <div class="card">
+        <div class="bigstat"><b id="studentCount">0</b><span>Kayıtlı öğrenci</span></div>
+        <button id="templateBtn">Excel şablonunu indir</button>
+        <label class="primary-label">Doldurulmuş Excel'i yükle
+          <input id="rosterInput" type="file" accept=".xlsx,.xls,.csv" hidden>
+        </label>
+        <p class="muted small">Şablon sütunları: Numara (6 haneli), Ad Soyad, Sınıf. Aynı numara tekrar yüklenirse güncellenir.</p>
+      </div>
+      <p id="importReport" class="notice" hidden></p>
+      <div id="studentList"></div>
+      <button id="clearStudentsBtn" class="danger wide">Öğrenci listesini sil</button>
     </section>
 
     <section id="tab-sheet" class="tab">
@@ -87,21 +127,25 @@
 
   <nav class="tabs">
     <button data-tab="scan" class="active">
-      <svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2m10 0h2a2 2 0 0 1 2 2v2m0 10v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10"/></svg>Tara
+      <svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2m10 0h2a2 2 0 0 1 2 2v2m0 10v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10"/></svg><span>Tara</span>
     </button>
     <button data-tab="key">
-      <svg viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.8-9.8M16 7l3 3M14 9l2 2"/></svg>Anahtar
+      <svg viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.8-9.8M16 7l3 3M14 9l2 2"/></svg><span>Anahtar</span>
     </button>
     <button data-tab="results">
-      <svg viewBox="0 0 24 24"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>Sonuçlar
+      <svg viewBox="0 0 24 24"><path d="M18 20V10M12 20V4M6 20v-6"/></svg><span>Sonuçlar</span>
+    </button>
+    <button data-tab="students">
+      <svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg><span>Öğrenci</span>
     </button>
     <button data-tab="sheet">
-      <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h5"/></svg>Kâğıt
+      <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h5"/></svg><span>Kâğıt</span>
     </button>
   </nav>
 
   <div id="printArea"></div>
 
+  <script src="vendor/xlsx.mini.min.js"></script>
   <script src="layout.js"></script>
   <script src="scanner.js"></script>
   <script src="app.js"></script>

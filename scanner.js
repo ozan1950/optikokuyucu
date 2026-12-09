@@ -1,18 +1,22 @@
 // Fotoğraftan cevap kağıdını okur: köşe işaretlerini bulur, perspektifi düzeltir, daireleri ölçer.
 const Scanner = (() => {
   const MAX_SIDE = 1400;
+  let workCanvas = null;
   const MARK_MIN = 0.18; // boş sayılmayan minimum koyuluk
   const MULTI_RATIO = 0.6; // ikinci daire en iyinin bu oranını geçerse "çoklu işaret"
 
-  function toGray(img) {
-    const scale = Math.min(1, MAX_SIDE / Math.max(img.width, img.height));
-    const w = Math.round(img.width * scale);
-    const h = Math.round(img.height * scale);
-    const canvas = document.createElement('canvas');
+  function toGray(src, maxSide) {
+    const sw = src.videoWidth || src.naturalWidth || src.width;
+    const sh = src.videoHeight || src.naturalHeight || src.height;
+    const scale = Math.min(1, maxSide / Math.max(sw, sh));
+    const w = Math.round(sw * scale);
+    const h = Math.round(sh * scale);
+    if (!workCanvas) workCanvas = document.createElement('canvas');
+    const canvas = workCanvas;
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    ctx.drawImage(img, 0, 0, w, h);
+    ctx.drawImage(src, 0, 0, w, h);
     const data = ctx.getImageData(0, 0, w, h).data;
     const gray = new Uint8Array(w * h);
     for (let i = 0, p = 0; i < gray.length; i++, p += 4) {
@@ -80,34 +84,71 @@ const Scanner = (() => {
       if (bw < minSize || bh < minSize || bw > maxSize || bh > maxSize) continue;
       const aspect = bw / bh;
       if (aspect < 0.6 || aspect > 1.6) continue;
-      if (area / (bw * bh) < 0.8) continue;
+      if (area / (bw * bh) < 0.62) continue; // döndürülmüş kare, sınırlayıcı kutunun daha azını doldurur
       found.push({ x: sx / area, y: sy / area, size: Math.max(bw, bh) });
     }
     return found;
   }
 
-  function pickCorners(cands, w, h) {
-    const corners = [[0, 0], [w, 0], [w, h], [0, h]];
-    const picked = [];
-    for (const [cx, cy] of corners) {
-      let best = null;
-      let bestD = Infinity;
-      for (const c of cands) {
-        if (picked.includes(c)) continue;
-        const d = Math.hypot(c.x - cx, c.y - cy);
-        if (d < bestD) { bestD = d; best = c; }
-      }
-      if (!best) return null;
-      picked.push(best);
-    }
-    // Dört köşe makul büyüklükte bir dörtgen oluşturmalı
+  function quadArea(q) {
     let area = 0;
     for (let i = 0; i < 4; i++) {
-      const a = picked[i], b = picked[(i + 1) % 4];
+      const a = q[i], b = q[(i + 1) % 4];
       area += a.x * b.y - b.x * a.y;
     }
-    if (Math.abs(area) / 2 < w * h * 0.2) return null;
-    return picked;
+    return Math.abs(area) / 2;
+  }
+
+  // Adayların arasından kâğıdın dört köşe karesini seçer ve sol-üst, sağ-üst, sağ-alt, sol-alt sırasına dizer.
+  function pickCorners(cands, w, h) {
+    const pool = [...cands].sort((a, b) => b.size - a.size).slice(0, 10);
+    let best = null;
+    let bestArea = 0;
+    for (let a = 0; a < pool.length; a++)
+      for (let b = a + 1; b < pool.length; b++)
+        for (let c = b + 1; c < pool.length; c++)
+          for (let d = c + 1; d < pool.length; d++) {
+            const q = [pool[a], pool[b], pool[c], pool[d]];
+            const sizes = q.map((p) => p.size);
+            if (Math.max(...sizes) / Math.min(...sizes) > 2) continue;
+            const cx = (q[0].x + q[1].x + q[2].x + q[3].x) / 4;
+            const cy = (q[0].y + q[1].y + q[2].y + q[3].y) / 4;
+            q.sort((p1, p2) => Math.atan2(p1.y - cy, p1.x - cx) - Math.atan2(p2.y - cy, p2.x - cx));
+            const area = quadArea(q);
+            if (area < w * h * 0.06 || area <= bestArea) continue;
+            const ordered = orient(q);
+            if (!ordered) continue;
+            bestArea = area;
+            best = ordered;
+          }
+    return best;
+  }
+
+  // Dörtlüyü sol-üst, sağ-üst, sağ-alt, sol-alt sırasına dizer; geçersizse null döner.
+  function orient(q) {
+    // Büyük kare sol-üst köşedir; kâğıt döndürülmüş olsa bile yön buradan bulunur.
+    const bySize = [...q].sort((p1, p2) => p2.size - p1.size);
+    let start;
+    if (bySize[0].size >= bySize[1].size * 1.12) {
+      start = q.indexOf(bySize[0]);
+    } else {
+      start = q.reduce((m, p, i) => (p.x + p.y < q[m].x + q[m].y ? i : m), 0);
+    }
+    const ordered = [0, 1, 2, 3].map((i) => q[(start + i) % 4]);
+
+    const dist = (p, r) => Math.hypot(p.x - r.x, p.y - r.y);
+    const width = (dist(ordered[0], ordered[1]) + dist(ordered[3], ordered[2])) / 2;
+    const height = (dist(ordered[0], ordered[3]) + dist(ordered[1], ordered[2])) / 2;
+    const ratio = width / height; // gerçekte 180/267 = 0.67
+    if (ratio < 0.4 || ratio > 1.1) return null;
+
+    // Köşe karelerinin boyutu, kâğıt ölçeğine göre beklenen boyuta yakın olmalı (gölge, parmak vb. elenir)
+    const pxPerMm = (width / 180 + height / 267) / 2;
+    const sizesOk = ordered.every((p, i) => {
+      const r = p.size / (LAYOUT.MARKER_SIZES[i] * pxPerMm);
+      return r > 0.7 && r < 1.7;
+    });
+    return sizesOk ? ordered : null;
   }
 
   function solveHomography(src, dst) {
@@ -166,12 +207,12 @@ const Scanner = (() => {
     return best;
   }
 
-  function scan(img) {
-    const { gray, w, h } = toGray(img);
+  function scan(src, opts = {}) {
+    const { gray, w, h } = toGray(src, opts.maxSide || MAX_SIDE);
     const dark = adaptiveThreshold(gray, w, h);
     const corners = pickCorners(findMarkerCandidates(dark, w, h), w, h);
     if (!corners) {
-      return { ok: false, error: 'Köşelerdeki 4 siyah kare bulunamadı. Kâğıdın tamamı, dik ve iyi ışıkta görünsün.' };
+      return { ok: false, width: w, height: h, error: 'Köşelerdeki 4 siyah kare bulunamadı. Kâğıdın tamamı, dik ve iyi ışıkta görünsün.' };
     }
     const project = solveHomography(LAYOUT.MARKERS, corners.map((c) => [c.x, c.y]));
 
@@ -185,7 +226,7 @@ const Scanner = (() => {
     const digits = LAYOUT.digitCols.map((col) => classify(col.map((b) => darknessOf(b, LAYOUT.D_RADIUS))));
     const number = digits.every((d) => d >= 0) ? digits.join('') : '';
 
-    return { ok: true, answers, digits, number, project, width: w, height: h };
+    return { ok: true, answers, digits, number, project, corners, width: w, height: h };
   }
 
   return { scan };
