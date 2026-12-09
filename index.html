@@ -32,6 +32,7 @@
 
       <div id="scanHome">
         <div class="card hero">
+          <label class="examsel">Sınav <select id="scanExam"></select></label>
           <div class="pulse">
             <button id="startLiveBtn" class="scan-btn" aria-label="Kamerayı başlat">
               <svg viewBox="0 0 24 24"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
@@ -86,7 +87,12 @@
 
     <section id="tab-key" class="tab">
       <div class="card">
-        <label>Quiz adı <input id="quizName" placeholder="Örn. Unit 3 Quiz"></label>
+        <label>Sınav seç <select id="keyExam"></select></label>
+        <div class="row">
+          <button id="newExamBtn" class="primary">+ Yeni sınav</button>
+          <button id="delExamBtn" class="danger">Sil</button>
+        </div>
+        <label>Sınav adı <input id="quizName" placeholder="Örn. Unit 3 Quiz"></label>
         <div class="progress"><div id="keyBar"></div></div>
         <p id="keyProgress" class="muted small"></p>
       </div>

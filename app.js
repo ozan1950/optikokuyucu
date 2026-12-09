@@ -5,9 +5,21 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const DIGITS = LAYOUT.NUMBER_DIGITS;
 
+  const newId = () => 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  let exams = load('exams', null);
+  if (!exams) {
+    // Eski tek anahtarlı sürümden taşı
+    exams = [{ id: newId(), name: load('quizName', '') || 'Sınav 1', key: load('key', Array(LAYOUT.QUESTION_COUNT).fill(-1)) }];
+    save('exams', exams);
+  }
+  let activeId = load('activeExam', exams[0].id);
+  if (!exams.some((e) => e.id === activeId)) activeId = exams[0].id;
+  const activeExam = () => exams.find((e) => e.id === activeId);
+  const saveExams = () => { save('exams', exams); save('activeExam', activeId); };
+
   const state = {
-    key: load('key', Array(LAYOUT.QUESTION_COUNT).fill(-1)),
-    quizName: load('quizName', ''),
+    get key() { return activeExam().key; },
+    get quizName() { return activeExam().name; },
     results: load('results', []),
     students: load('students', []),
     current: null,
@@ -51,9 +63,38 @@
       chip(!!state.quizName, state.quizName || 'Quiz adı yok');
   }
 
+  function renderExamSelects() {
+    const opts = exams.map((e) => `<option value="${e.id}"${e.id === activeId ? ' selected' : ''}>${esc(e.name || 'Adsız sınav')}</option>`).join('');
+    $('scanExam').innerHTML = opts;
+    $('keyExam').innerHTML = opts;
+    $('delExamBtn').disabled = exams.length < 2;
+  }
+  function setActive(id) {
+    activeId = id;
+    saveExams();
+    renderExamSelects();
+    renderKey();
+    updateKeyWarning();
+  }
+  $('scanExam').addEventListener('change', (e) => setActive(e.target.value));
+  $('keyExam').addEventListener('change', (e) => setActive(e.target.value));
+  $('newExamBtn').addEventListener('click', () => {
+    const copy = exams.length && confirm('Mevcut sınavın cevap anahtarı kopyalansın mı?\n(Tamam: kopyala, İptal: boş başla)');
+    const ex = { id: newId(), name: `Sınav ${exams.length + 1}`, key: copy ? [...activeExam().key] : Array(LAYOUT.QUESTION_COUNT).fill(-1) };
+    exams.push(ex);
+    setActive(ex.id);
+    $('quizName').focus();
+    $('quizName').select();
+  });
+  $('delExamBtn').addEventListener('click', () => {
+    if (exams.length < 2 || !confirm(`"${state.quizName}" sınavının cevap anahtarı silinsin mi? (Kayıtlı sonuçlar silinmez)`)) return;
+    exams = exams.filter((e) => e.id !== activeId);
+    setActive(exams[0].id);
+  });
+
   // Anahtar
   function renderKey() {
-    $('quizName').value = state.quizName;
+    $('quizName').value = activeExam().name;
     $('keyBar').style.width = (keyCount() / LAYOUT.QUESTION_COUNT) * 100 + '%';
     $('keyProgress').textContent = `${keyCount()} / ${LAYOUT.QUESTION_COUNT} soru girildi. Doğru şıkka dokun, tekrar dokunursan seçim kalkar.`;
     $('keyGrid').innerHTML = '';
@@ -67,7 +108,7 @@
         if (state.key[i] === k) b.classList.add('sel');
         b.onclick = () => {
           state.key[i] = state.key[i] === k ? -1 : k;
-          save('key', state.key);
+          saveExams();
           renderKey();
         };
         row.appendChild(b);
@@ -75,7 +116,12 @@
       $('keyGrid').appendChild(row);
     });
   }
-  $('quizName').addEventListener('input', (e) => { state.quizName = e.target.value; save('quizName', state.quizName); updateKeyWarning(); });
+  $('quizName').addEventListener('input', (e) => {
+    activeExam().name = e.target.value;
+    saveExams();
+    renderExamSelects();
+    updateKeyWarning();
+  });
 
   // Puanlama ve kayıt
   function grade(answers) {
@@ -617,8 +663,8 @@
     window.print();
   });
 
+  renderExamSelects();
   renderKey();
-  renderStudents();
   updateKeyWarning();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

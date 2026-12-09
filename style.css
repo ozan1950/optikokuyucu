@@ -116,8 +116,12 @@ button.primary, .primary-label { display: block; width: 100%; border: 0; color: 
 button.danger { color: var(--red); }
 .card > button:not(.primary) { width: 100%; }
 .wide { width: 100%; margin-top: 8px; }
-input { width: 100%; margin-top: 7px; padding: 14px 16px; font: inherit; font-size: 17px; color: var(--text); background: var(--field); border: 2px solid transparent; border-radius: 14px; outline: none; transition: border-color .2s, box-shadow .2s; }
-input:focus { border-color: var(--brand); box-shadow: 0 0 0 4px rgba(91, 91, 240, .15); }
+input, select { width: 100%; margin-top: 7px; padding: 14px 16px; font: inherit; font-size: 17px; color: var(--text); background: var(--field); border: 2px solid transparent; border-radius: 14px; outline: none; transition: border-color .2s, box-shadow .2s; }
+input:focus, select:focus { border-color: var(--brand); box-shadow: 0 0 0 4px rgba(91, 91, 240, .15); }
+.examsel { text-align: left; margin-bottom: 22px; }
+.examsel select { font-weight: 700; }
+#tab-key .card > * + * { margin-top: 12px; }
+button:disabled { opacity: .4; }
 input.invalid { border-color: var(--red); }
 label { display: block; font-size: 13px; font-weight: 700; letter-spacing: .2px; color: var(--muted); }
 .row { display: flex; gap: 10px; }
