@@ -124,10 +124,60 @@
   });
 
   // Puanlama ve kayıt
-  function grade(answers) {
+  function grade(answers, key = state.key) {
     let correct = 0;
-    answers.forEach((a, i) => { if (state.key[i] >= 0 && a === state.key[i]) correct++; });
-    return { correct, total: keyCount() };
+    let total = 0;
+    answers.forEach((a, i) => {
+      if (key[i] < 0) return;
+      total++;
+      if (a === key[i]) correct++;
+    });
+    return { correct, total };
+  }
+
+  const keyForQuiz = (name) => (exams.find((e) => e.name === name) || activeExam()).key;
+  const choiceText = (a) => (a === -1 ? 'boş' : a === -2 ? 'çoklu' : LAYOUT.CHOICES[a]);
+
+  // Cevap kontrol / düzeltme penceresi. onSave(answers) kaydederken, onSkip vazgeçerken çağrılır.
+  function openReview({ title, text, answers, key, saveLabel, skipLabel, onSave, onSkip }) {
+    const ans = [...answers];
+    const box = $('reviewBox');
+    const wasLive = live.running;
+    if (wasLive) live.paused = true;
+    const close = () => {
+      $('reviewModal').hidden = true;
+      document.body.classList.remove('modal-open');
+      if (wasLive) { live.paused = false; live.candSig = null; live.candCount = 0; }
+    };
+    const render = () => {
+      const g = grade(ans, key);
+      const issues = ans.map((a, i) => (a < 0 ? i + 1 : 0)).filter(Boolean);
+      const rows = ans.map((a, i) => {
+        const btns = LAYOUT.CHOICES.map((c, k) => `<button data-q="${i}" data-v="${k}" class="${a === k ? 'sel' : ''}${key[i] === k ? ' kk' : ''}">${c}</button>`).join('');
+        const bad = a < 0 ? ' warnrow' : '';
+        return `<div class="keyrow${bad}"><b>${i + 1}</b>${btns}<button data-q="${i}" data-v="-1" class="blank${a < 0 ? ' sel' : ''}">${a === -2 ? '⚠' : '∅'}</button></div>`;
+      }).join('');
+      box.innerHTML = `<h3>${esc(title)}</h3><p class="muted small">${esc(text)}</p>
+        <div class="rv-score"><b>${g.correct}/${g.total}</b><span>${issues.length ? `Boş/çoklu: ${issues.join(', ')}` : 'Boş soru yok'}</span></div>
+        <p class="muted small">Yeşil çerçeve doğru cevabı gösterir. Yanlış okunan şıkka dokunarak düzeltebilirsin.</p>
+        <div class="rv-grid">${rows}</div>
+        <div class="row rv-actions"><button class="primary" id="rvSave">${esc(saveLabel)}</button>${skipLabel ? `<button id="rvSkip">${esc(skipLabel)}</button>` : ''}</div>`;
+      box.querySelectorAll('.rv-grid button').forEach((b) => {
+        b.onclick = () => {
+          const q = +b.dataset.q;
+          ans[q] = +b.dataset.v;
+          const top = box.scrollTop;
+          render();
+          box.scrollTop = top;
+        };
+      });
+      $('rvSave').onclick = () => { close(); onSave(ans); };
+      if (skipLabel) $('rvSkip').onclick = () => { close(); onSkip?.(); };
+    };
+    render();
+    $('reviewModal').hidden = false;
+    document.body.classList.add('modal-open');
+    box.scrollTop = 0;
   }
 
   function addResult(answers, number) {
@@ -372,6 +422,25 @@
 
   function accept(res, sig) {
     live.doneSig = sig;
+    const hasBlank = res.answers.some((a) => a < 0);
+    if (hasBlank) {
+      beep(false);
+      const blanks = res.answers.filter((a) => a === -1).length;
+      const multi = res.answers.filter((a) => a === -2).length;
+      return openReview({
+        title: 'Boş veya çoklu işaretli soru var',
+        text: `${blanks ? blanks + ' soru boş' : ''}${blanks && multi ? ', ' : ''}${multi ? multi + ' soruda birden fazla şık işaretli' : ''}. Kontrol et, gerekirse düzelt.`,
+        answers: res.answers,
+        key: state.key,
+        saveLabel: 'Kaydet',
+        skipLabel: 'Atla',
+        onSave: (answers) => { res.answers = answers; proceed(res); },
+      });
+    }
+    proceed(res);
+  }
+
+  function proceed(res) {
     const g = grade(res.answers);
     const score = `${g.correct}/${g.total}`;
     if (!res.number) {
@@ -533,10 +602,27 @@
       const cls = r.cls || (st && st.cls) || '';
       const pct = r.total ? Math.round((r.correct / r.total) * 100) : 0;
       div.innerHTML = `<div class="badge ${pctClass(pct)}">${pct}</div><div class="who"><b>${esc(name || 'Adsız öğrenci')}</b><small>No ${esc(r.number || '—')}${cls ? ' · ' + esc(cls) : ''} · ${esc(r.quiz || 'Quiz')}</small></div><span class="score-text">${r.correct}/${r.total}</span>`;
+      div.classList.add('tappable');
+      div.onclick = () => {
+        const key = keyForQuiz(r.quiz);
+        openReview({
+          title: name || `No ${r.number}`,
+          text: `${r.quiz || 'Sınav'} · cevapları kontrol et veya düzelt.`,
+          answers: r.answers,
+          key,
+          saveLabel: 'Kaydet',
+          skipLabel: 'Kapat',
+          onSave: (answers) => {
+            Object.assign(r, { answers }, grade(answers, key));
+            save('results', state.results);
+            renderResults();
+          },
+        });
+      };
       const del = document.createElement('button');
       del.className = 'del';
       del.textContent = '✕';
-      del.onclick = () => { state.results.splice(i, 1); save('results', state.results); renderResults(); };
+      del.onclick = (ev) => { ev.stopPropagation(); state.results.splice(i, 1); save('results', state.results); renderResults(); };
       div.appendChild(del);
       $('resultList').appendChild(div);
     });
@@ -642,8 +728,60 @@
   function renderStudents() {
     $('studentCount').textContent = state.students.length;
     $('studentList').innerHTML = state.students.length
-      ? state.students.map((s) => `<div class="result"><div class="badge idb">${esc(s.number.slice(-3))}</div><div class="who"><b>${esc(s.name)}</b><small>No ${esc(s.number)}${s.cls ? ' · ' + esc(s.cls) : ''}</small></div></div>`).join('')
-      : '<div class="empty">Henüz öğrenci yok.<br>Şablonu indirip doldur ve yükle.</div>';
+      ? state.students.map((s) => `<div class="result tappable" data-n="${esc(s.number)}"><div class="badge idb">${esc(s.number.slice(-3))}</div><div class="who"><b>${esc(s.name)}</b><small>No ${esc(s.number)}${s.cls ? ' · ' + esc(s.cls) : ''}</small></div><button class="del" data-del="${esc(s.number)}">✕</button></div>`).join('')
+      : '<div class="empty">Henüz öğrenci yok.<br>Aşağıdan ekle ya da Excel yükle.</div>';
+    $('studentList').querySelectorAll('.result').forEach((row) => {
+      row.onclick = () => {
+        const s = studentOf(row.dataset.n);
+        $('stNumber').value = s.number;
+        $('stName').value = s.name;
+        $('stClass').value = s.cls;
+        $('addStudentBtn').textContent = 'Güncelle';
+        $('stName').focus();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      };
+    });
+    $('studentList').querySelectorAll('[data-del]').forEach((b) => {
+      b.onclick = (ev) => {
+        ev.stopPropagation();
+        const s = studentOf(b.dataset.del);
+        if (!confirm(`${s.name} listeden silinsin mi? (Sonuçlar silinmez)`)) return;
+        state.students = state.students.filter((x) => x.number !== s.number);
+        save('students', state.students);
+        renderStudents();
+        updateKeyWarning();
+      };
+    });
+  }
+
+  // Elle öğrenci ekleme / güncelleme
+  const resetStudentForm = () => {
+    ['stNumber', 'stName', 'stClass'].forEach((id) => { $(id).value = ''; $(id).classList.remove('invalid'); });
+    $('addStudentBtn').textContent = 'Öğrenci ekle';
+  };
+  $('addStudentBtn').addEventListener('click', () => {
+    const number = normalizeNumber($('stNumber').value);
+    const name = $('stName').value.trim();
+    const cls = $('stClass').value.trim();
+    $('stNumber').classList.toggle('invalid', !number);
+    $('stName').classList.toggle('invalid', !name);
+    if (!number) { $('stNumber').focus(); return showStudentMsg(`Numara ${DIGITS} haneli bir sayı olmalı.`, true); }
+    if (!name) { $('stName').focus(); return showStudentMsg('Ad soyad boş olamaz.', true); }
+    const idx = state.students.findIndex((s) => s.number === number);
+    if (idx >= 0) state.students[idx] = { number, name, cls };
+    else state.students.push({ number, name, cls });
+    state.students.sort((a, b) => a.number.localeCompare(b.number));
+    save('students', state.students);
+    showStudentMsg(`${name} ${idx >= 0 ? 'güncellendi' : 'eklendi'}.`, false);
+    resetStudentForm();
+    renderStudents();
+    updateKeyWarning();
+  });
+  function showStudentMsg(msg, error) {
+    const out = $('importReport');
+    out.className = 'notice' + (error ? ' error' : ' ok');
+    out.textContent = msg;
+    out.hidden = false;
   }
 
   $('clearStudentsBtn').addEventListener('click', () => {

@@ -118,6 +118,14 @@
         </label>
         <p class="muted small">Şablon sütunları: Numara (6 haneli), Ad Soyad, Sınıf. Aynı numara tekrar yüklenirse güncellenir.</p>
       </div>
+      <div class="card">
+        <h3>Elle öğrenci ekle</h3>
+        <label>Numara <input id="stNumber" inputmode="numeric" maxlength="6" placeholder="6 haneli numara"></label>
+        <label>Ad Soyad <input id="stName" placeholder="Örn. Ayşe Yılmaz"></label>
+        <label>Sınıf <input id="stClass" placeholder="Örn. 4-A"></label>
+        <button id="addStudentBtn" class="primary">Öğrenci ekle</button>
+        <p class="muted small">Listedeki bir öğrenciye dokunursan bilgileri buraya gelir, düzenleyip güncelleyebilirsin.</p>
+      </div>
       <p id="importReport" class="notice" hidden></p>
       <div id="studentList"></div>
       <button id="clearStudentsBtn" class="danger wide">Öğrenci listesini sil</button>
@@ -149,6 +157,8 @@
       <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h5"/></svg><span>Kâğıt</span>
     </button>
   </nav>
+
+  <div id="reviewModal" class="modal" hidden><div id="reviewBox" class="card modal-box"></div></div>
 
   <div id="printArea"></div>
 
