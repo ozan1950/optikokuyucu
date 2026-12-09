@@ -52,11 +52,13 @@ function renderSheetSVG(title) {
 
   const noMid = (L.digitCols[0][0].x + L.digitCols[L.NUMBER_DIGITS - 1][0].x) / 2;
   text(noMid, 38, 'ÖĞRENCİ NUMARASI', 4, 'middle', 'bold');
-  L.digitCols[0].forEach((b) => text(L.digitCols[0][0].x - 9, b.y + 1, b.digit, 3, 'middle'));
   L.digitCols.forEach((col) =>
-    col.forEach((b) =>
-      parts.push(`<circle cx="${b.x}" cy="${b.y}" r="${L.D_RADIUS}" fill="none" stroke="#000" stroke-width="0.35"/>`)
-    )
+    col.forEach((b) => {
+      parts.push(`<circle cx="${b.x}" cy="${b.y}" r="${L.D_RADIUS}" fill="none" stroke="#000" stroke-width="0.35"/>`);
+      parts.push(
+        `<text x="${b.x}" y="${b.y + 1.05}" font-size="3" text-anchor="middle" fill="#777" font-family="Arial, sans-serif">${b.digit}</text>`
+      );
+    })
   );
 
   text(105, 108, 'Her soru için yalnızca bir daireyi tamamen boyayın.', 3.4, 'middle');
