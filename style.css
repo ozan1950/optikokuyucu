@@ -189,5 +189,6 @@ label { display: block; font-size: 13px; font-weight: 700; letter-spacing: .2px;
   body > *:not(#printArea) { display: none !important; }
   body { background: #fff; padding: 0; }
   #printArea { display: block; }
-  #printArea svg { width: 210mm; height: 297mm; display: block; }
+  .quad { display: grid; grid-template-columns: 105mm 105mm; grid-template-rows: 148.5mm 148.5mm; width: 210mm; height: 297mm; }
+  .quad svg { width: 105mm; height: 148.5mm; display: block; outline: .2mm dashed #bbb; outline-offset: -.1mm; }
 }

@@ -594,7 +594,7 @@
   const sheetSvg = () => renderSheetSVG('CEVAP KAĞIDI');
   $('sheetPreview').innerHTML = sheetSvg();
   $('printBtn').addEventListener('click', () => {
-    $('printArea').innerHTML = sheetSvg();
+    $('printArea').innerHTML = `<div class="quad">${sheetSvg().repeat(4)}</div>`;
     window.print();
   });
 
