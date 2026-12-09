@@ -151,7 +151,13 @@
     showResult(res, img);
   });
 
-  function showError(msg) { $('scanError').textContent = msg; $('scanError').hidden = false; }
+  function showError(msg) {
+    const el = $('scanError');
+    el.textContent = msg;
+    el.hidden = false;
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (navigator.vibrate) navigator.vibrate(80);
+  }
 
   function showResult(res, img) {
     const { correct, total } = grade(res.answers);
@@ -219,18 +225,31 @@
   async function startLive() {
     $('scanError').hidden = true;
     if (!keyCount()) { updateKeyWarning(); return showError('Önce Anahtar sekmesinden cevap anahtarını gir.'); }
-    if (!navigator.mediaDevices?.getUserMedia) return showError('Bu tarayıcıda kamera desteklenmiyor (https gerekir).');
+    if (!navigator.mediaDevices?.getUserMedia) return showError('Kamera kullanılamıyor. Sayfayı https:// adresinden aç (ör. ozan1950.github.io/optikokuyucu) ve ana ekrana eklenmiş uygulama yerine tarayıcıda dene.');
     try {
-      live.stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-        audio: false,
-      });
-    } catch {
-      return showError('Kamera açılamadı. Tarayıcıda kamera iznini ver.');
+      try {
+        live.stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+          audio: false,
+        });
+      } catch (e) {
+        if (e.name === 'NotAllowedError' || e.name === 'SecurityError') throw e;
+        live.stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      }
+      const video = $('liveVideo');
+      video.srcObject = live.stream;
+      await video.play();
+    } catch (e) {
+      live.stream?.getTracks().forEach((t) => t.stop());
+      live.stream = null;
+      const msg = {
+        NotAllowedError: 'Kamera izni reddedildi. Tarayıcı adres çubuğundaki kilit/ayarlar simgesinden kamerayı "İzin ver" yapıp sayfayı yenile.',
+        NotFoundError: 'Bu cihazda kamera bulunamadı.',
+        NotReadableError: 'Kamera başka bir uygulama tarafından kullanılıyor. Diğer uygulamaları kapatıp tekrar dene.',
+      }[e.name] || `Kamera açılamadı (${e.name || 'hata'}).`;
+      return showError(msg);
     }
     const video = $('liveVideo');
-    video.srcObject = live.stream;
-    await video.play();
     live.running = true;
     live.paused = false;
     Object.assign(live, { candSig: null, candCount: 0, doneSig: null, doneNumber: null, lost: 0, scanned: 0 });
