@@ -48,6 +48,9 @@
   }
   $('quizName').addEventListener('input', (e) => { state.quizName = e.target.value; save('quizName', state.quizName); });
 
+  const pctColor = (p) => (p >= 70 ? '#16a34a' : p >= 50 ? '#f59e0b' : '#e11d48');
+  const pctClass = (p) => (p >= 70 ? '' : p >= 50 ? 'mid' : 'low');
+
   // Puanlama
   function grade(answers) {
     let correct = 0;
@@ -76,7 +79,10 @@
 
   function showResult(res, img) {
     const { correct, total } = grade(res.answers);
-    $('scoreBox').textContent = total ? `${correct} / ${total}` : 'Anahtar yok';
+    const pct = total ? Math.round((correct / total) * 100) : 0;
+    $('scoreBox').innerHTML = total
+      ? `<div class="ring" style="--p:${pct};--c:${pctColor(pct)}"><div><b>${correct}</b><small>/ ${total}</small></div></div><div class="score-label">%${pct} başarı</div>`
+      : '<div class="muted">Anahtar girilmedi</div>';
     $('studentNumber').value = res.number;
     $('studentName').value = '';
     drawOverlay(res, img);
@@ -142,17 +148,19 @@
   function renderResults() {
     const list = state.results;
     const avg = list.length ? list.reduce((s, r) => s + (r.total ? r.correct / r.total : 0), 0) / list.length : 0;
-    $('summary').textContent = list.length
-      ? `${list.length} kâğıt · ortalama %${Math.round(avg * 100)}`
-      : 'Henüz kayıtlı kâğıt yok.';
+    $('summary').innerHTML = list.length
+      ? `<div class="stat"><b>${list.length}</b><span>Okunan kâğıt</span></div><div class="stat"><b>%${Math.round(avg * 100)}</b><span>Sınıf ortalaması</span></div>`
+      : '<div class="empty">Henüz kayıtlı kâğıt yok.<br>Tara sekmesinden başla.</div>';
     $('resultList').innerHTML = '';
     list.forEach((r, i) => {
       const div = document.createElement('div');
       div.className = 'result';
       const who = [r.number && `No ${r.number}`, r.name].filter(Boolean).join(' · ') || 'Numarasız';
-      div.innerHTML = `<span>${who}<br><small>${r.quiz || ''}</small></span><b>${r.correct}/${r.total}</b>`;
+      const pct = r.total ? Math.round((r.correct / r.total) * 100) : 0;
+      div.innerHTML = `<div class="badge ${pctClass(pct)}">${pct}</div><div class="who"><b>${who}</b><small>${r.quiz || 'Quiz'}</small></div><span class="score-text">${r.correct}/${r.total}</span>`;
       const del = document.createElement('button');
-      del.textContent = 'Sil';
+      del.className = 'del';
+      del.textContent = '✕';
       del.onclick = () => { state.results.splice(i, 1); save('results', state.results); renderResults(); };
       div.appendChild(del);
       $('resultList').appendChild(div);
