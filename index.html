@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#4f46e5">
+  <title>Optik Okuyucu</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <img src="icon.svg" alt="" class="logo">
+    <div>
+      <h1>Optik Okuyucu</h1>
+      <p>Quiz kâğıtlarını saniyeler içinde puanla</p>
+    </div>
+  </header>
+
+  <main>
+    <section id="tab-scan" class="tab active">
+      <p id="keyWarning" class="notice" hidden>
+        <svg viewBox="0 0 24 24"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
+        <span>Önce <b>Anahtar</b> sekmesinden cevap anahtarını gir.</span>
+      </p>
+
+      <div class="card hero">
+        <label class="scan-btn">
+          <svg viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+          <input id="photoInput" type="file" accept="image/*" capture="environment" hidden>
+        </label>
+        <h2>Kâğıdı Tara</h2>
+        <p class="muted">Fotoğraf çek, puanı hemen gör</p>
+      </div>
+
+      <div class="card tips">
+        <div><span>1</span>Kâğıdı düz zemine koy</div>
+        <div><span>2</span>4 köşedeki siyah kareler görünsün</div>
+        <div><span>3</span>Telefonu kâğıda dik tut, iyi ışıkta çek</div>
+      </div>
+
+      <div id="scanResult" hidden>
+        <div class="card center">
+          <div id="scoreBox"></div>
+        </div>
+        <div class="card">
+          <canvas id="overlay"></canvas>
+        </div>
+        <div class="card">
+          <div class="row">
+            <label>Numara <input id="studentNumber" inputmode="numeric" maxlength="2" placeholder="--"></label>
+            <label>Ad (isteğe bağlı) <input id="studentName" placeholder="Öğrenci adı"></label>
+          </div>
+          <div id="detail" class="detail"></div>
+        </div>
+        <button id="saveBtn" class="primary">Sonucu Kaydet</button>
+      </div>
+      <p id="scanError" class="notice error" hidden></p>
+    </section>
+
+    <section id="tab-key" class="tab">
+      <div class="card">
+        <label>Quiz adı <input id="quizName" placeholder="Örn. Unit 3 Quiz"></label>
+        <p class="muted small">Doğru şıkka dokun. Tekrar dokunursan seçim kalkar.</p>
+      </div>
+      <div id="keyGrid" class="keygrid"></div>
+    </section>
+
+    <section id="tab-results" class="tab">
+      <div id="summary" class="stats"></div>
+      <div id="resultList"></div>
+      <div class="row actions">
+        <button id="csvBtn">CSV indir</button>
+        <button id="clearBtn" class="danger">Tümünü sil</button>
+      </div>
+    </section>
+
+    <section id="tab-sheet" class="tab">
+      <div class="card">
+        <button id="printBtn" class="primary">Boş cevap kâğıdını yazdır</button>
+        <p class="muted small">A4 çıktı al, ölçeklendirme yapma (%100). Öğrenciler numarayı ve cevapları tamamen boyasın.</p>
+      </div>
+      <div id="sheetPreview" class="sheet-preview"></div>
+    </section>
+  </main>
+
+  <nav class="tabs">
+    <button data-tab="scan" class="active">
+      <svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2m10 0h2a2 2 0 0 1 2 2v2m0 10v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10"/></svg>Tara
+    </button>
+    <button data-tab="key">
+      <svg viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.8-9.8M16 7l3 3M14 9l2 2"/></svg>Anahtar
+    </button>
+    <button data-tab="results">
+      <svg viewBox="0 0 24 24"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>Sonuçlar
+    </button>
+    <button data-tab="sheet">
+      <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h5"/></svg>Kâğıt
+    </button>
+  </nav>
+
+  <div id="printArea"></div>
+
+  <script src="layout.js"></script>
+  <script src="scanner.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
