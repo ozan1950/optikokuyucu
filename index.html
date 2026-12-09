@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#2563eb">
+  <title>Optik Okuyucu</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">Optik Okuyucu</header>
+
+  <main>
+    <section id="tab-scan" class="tab active">
+      <p id="keyWarning" class="warn" hidden>Önce "Anahtar" sekmesinden cevap anahtarını gir.</p>
+      <label class="bigbtn">
+        📷 Kâğıdı Tara
+        <input id="photoInput" type="file" accept="image/*" capture="environment" hidden>
+      </label>
+      <p class="hint">Kâğıdı düz bir zemine koy, dört köşedeki siyah kareler görünsün, dik çek.</p>
+      <div id="scanResult" hidden>
+        <div id="scoreBox" class="score"></div>
+        <canvas id="overlay"></canvas>
+        <div class="row">
+          <label>Numara <input id="studentNumber" inputmode="numeric" maxlength="2" placeholder="--"></label>
+          <label>Ad (isteğe bağlı) <input id="studentName"></label>
+        </div>
+        <div id="detail" class="detail"></div>
+        <button id="saveBtn" class="primary">Kaydet</button>
+      </div>
+      <p id="scanError" class="warn" hidden></p>
+    </section>
+
+    <section id="tab-key" class="tab">
+      <label>Quiz adı <input id="quizName" placeholder="Örn. Unit 3 Quiz"></label>
+      <div id="keyGrid" class="keygrid"></div>
+      <p class="hint">Her soru için doğru şıkka dokun. Tekrar dokunursan seçim kalkar.</p>
+    </section>
+
+    <section id="tab-results" class="tab">
+      <div id="summary" class="summary"></div>
+      <div id="resultList"></div>
+      <div class="row">
+        <button id="csvBtn">CSV indir</button>
+        <button id="clearBtn" class="danger">Tümünü sil</button>
+      </div>
+    </section>
+
+    <section id="tab-sheet" class="tab">
+      <button id="printBtn" class="primary">Boş cevap kâğıdını yazdır</button>
+      <p class="hint">A4 çıktı al, ölçeklendirme yapma (%100). Öğrenciler numarayı ve cevapları kalem veya tükenmezle tamamen boyasın.</p>
+      <div id="sheetPreview" class="sheet-preview"></div>
+    </section>
+  </main>
+
+  <nav class="tabs">
+    <button data-tab="scan" class="active">Tara</button>
+    <button data-tab="key">Anahtar</button>
+    <button data-tab="results">Sonuçlar</button>
+    <button data-tab="sheet">Kâğıt</button>
+  </nav>
+
+  <div id="printArea"></div>
+
+  <script src="layout.js"></script>
+  <script src="scanner.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
