@@ -57,6 +57,14 @@ main { position: relative; max-width: 640px; margin: -34px auto 0; padding: 0 14
 .linkbtn { display: inline-block; margin-top: 18px; color: var(--brand); font-size: 14px; font-weight: 600; cursor: pointer; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+button.chip { padding: 8px 14px; font-size: 14px; }
+button.chip b { margin-left: 4px; color: var(--muted); }
+button.chip.on { color: #fff; background: var(--grad); border-color: transparent; }
+button.chip.on b { color: rgba(255, 255, 255, .8); }
+.grp { display: flex; justify-content: space-between; align-items: baseline; margin: 18px 4px 8px; font-size: 18px; font-weight: 800; }
+.grp span { font-size: 13px; font-weight: 600; color: var(--muted); }
+.filters { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 14px; }
+.filters select { margin-top: 5px; padding: 11px 12px; font-size: 15px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow); }
 .chip::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
 .chip.off::before { background: var(--amber); }
@@ -206,6 +214,39 @@ label { display: block; font-size: 13px; font-weight: 700; letter-spacing: .2px;
 .tabs button.active { color: #fff; background: var(--grad); box-shadow: 0 6px 16px rgba(91, 91, 240, .45); }
 
 #printArea { display: none; }
+.report { page: report; break-after: page; color: #1b1a4a; background: #fff; font-family: Arial, Helvetica, sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.report:last-child { break-after: auto; }
+.rp-head { display: flex; justify-content: space-between; align-items: center; padding: 8mm 9mm; border-radius: 4mm; color: #fff; background: linear-gradient(135deg, #4f46e5, #7c3aed 60%, #db2777); }
+.rp-head h1 { margin: 1mm 0 0; font-size: 22pt; }
+.rp-head small { opacity: .85; font-size: 10pt; }
+.rp-logo { font-weight: 700; font-size: 11pt; opacity: .9; }
+.rp-stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3mm; margin: 5mm 0; }
+.rp-stats div { padding: 3mm; text-align: center; border: .3mm solid #e0e2ff; border-radius: 3mm; background: #f4f5ff; }
+.rp-stats b { display: block; font-size: 16pt; color: #4f46e5; }
+.rp-stats span { font-size: 8.5pt; color: #6b7280; }
+.report table { width: 100%; border-collapse: collapse; font-size: 10pt; }
+.report thead { display: table-header-group; }
+.report th { padding: 2.2mm 2mm; text-align: left; font-size: 8.5pt; text-transform: uppercase; letter-spacing: .3px; color: #fff; background: #4f46e5; }
+.report th:first-child { border-radius: 2mm 0 0 2mm; }
+.report th:last-child { border-radius: 0 2mm 2mm 0; }
+.report td { padding: 2.2mm 2mm; border-bottom: .2mm solid #e8e9fb; }
+.report tr { break-inside: avoid; }
+.report tbody tr:nth-child(even) td { background: #f8f8ff; }
+.report .nm { font-weight: 700; }
+.report .rk { display: inline-block; min-width: 6mm; padding: .6mm 0; text-align: center; border-radius: 50%; font-size: 9pt; font-weight: 700; color: #6b7280; }
+.report .rk.r1 { color: #fff; background: #f59e0b; }
+.report .rk.r2 { color: #fff; background: #9ca3af; }
+.report .rk.r3 { color: #fff; background: #c2773a; }
+.report .pb { width: 28%; }
+.report .pb div { height: 3mm; border-radius: 2mm; background: #e8e9fb; overflow: hidden; }
+.report .pb i { display: block; height: 100%; border-radius: 2mm; }
+.rp-box { margin-top: 6mm; padding: 4mm 5mm; border: .3mm solid #e0e2ff; border-radius: 3mm; break-inside: avoid; }
+.rp-box h2 { margin: 0 0 2.5mm; font-size: 11pt; color: #4f46e5; }
+.rp-box p { margin: 0; font-size: 10pt; line-height: 1.5; }
+.rp-bar { display: grid; grid-template-columns: 18mm 1fr 12mm; align-items: center; gap: 3mm; margin: 1.5mm 0; font-size: 9.5pt; }
+.rp-bar div { height: 2.6mm; border-radius: 2mm; background: #e8e9fb; overflow: hidden; }
+.rp-bar i { display: block; height: 100%; background: linear-gradient(90deg, #f59e0b, #f43f5e); }
+@page report { size: A4; margin: 12mm; }
 @media print {
   @page { size: A4; margin: 0; }
   body > *:not(#printArea) { display: none !important; }

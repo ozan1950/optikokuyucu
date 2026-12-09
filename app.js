@@ -569,24 +569,65 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) stopLive(); });
 
   // Sonuçlar
+  const NOCLASS = 'Sınıfsız';
+  const filt = { quiz: '', cls: '' };
+  const byTr = (a, b) => String(a).localeCompare(String(b), 'tr', { numeric: true });
+
+  function infoOf(r) {
+    const st = studentOf(r.number);
+    const key = keyForQuiz(r.quiz);
+    let wrong = 0;
+    let blank = 0;
+    r.answers.forEach((a, i) => {
+      if (key[i] < 0) return;
+      if (a < 0) blank++;
+      else if (a !== key[i]) wrong++;
+    });
+    return {
+      name: r.name || (st && st.name) || '',
+      cls: r.cls || (st && st.cls) || '',
+      pct: r.total ? Math.round((r.correct / r.total) * 100) : 0,
+      wrong,
+      blank,
+    };
+  }
+
+  const filteredResults = () =>
+    state.results.filter((r) => (!filt.quiz || r.quiz === filt.quiz) && (!filt.cls || (infoOf(r).cls || NOCLASS) === filt.cls));
+
+  function groupResults(list) {
+    const m = new Map();
+    list.forEach((r) => {
+      const cls = infoOf(r).cls || NOCLASS;
+      const quiz = r.quiz || 'Sınav';
+      const k = cls + '\u0000' + quiz;
+      if (!m.has(k)) m.set(k, { cls, quiz, items: [] });
+      m.get(k).items.push(r);
+    });
+    return [...m.values()].sort((a, b) => byTr(a.cls, b.cls) || byTr(a.quiz, b.quiz));
+  }
+
+  // Soru bazında yanlış oranı (yalnızca anahtarı olan sorular), en zordan kolaya
+  function questionStats(list) {
+    return LAYOUT.questions
+      .map((q, i) => {
+        const rel = list.filter((r) => keyForQuiz(r.quiz)[i] >= 0);
+        if (!rel.length) return null;
+        const wrong = rel.filter((r) => r.answers[i] !== keyForQuiz(r.quiz)[i]).length;
+        return { num: q.num, rate: wrong / rel.length };
+      })
+      .filter((x) => x && x.rate > 0)
+      .sort((a, b) => b.rate - a.rate);
+  }
+
   function renderInsights(list, pcts) {
     if (!list.length) { $('insights').innerHTML = ''; return; }
     const labels = ['0-39', '40-59', '60-79', '80-89', '90-100'];
     const bins = [0, 0, 0, 0, 0];
     pcts.forEach((p) => { bins[p < 40 ? 0 : p < 60 ? 1 : p < 80 ? 2 : p < 90 ? 3 : 4]++; });
-    const maxBin = Math.max(...bins);
+    const maxBin = Math.max(...bins) || 1;
     const hist = bins.map((n, i) => `<div>${n}<i style="height:${(n / maxBin) * 80}%"></i>${labels[i]}</div>`).join('');
-
-    // Soru bazında yanlış oranı (yalnızca anahtarı olan sorular)
-    const wrongRates = LAYOUT.questions
-      .map((q, i) => {
-        if (state.key[i] < 0) return null;
-        const wrong = list.filter((r) => r.answers[i] !== state.key[i]).length;
-        return { num: q.num, rate: wrong / list.length };
-      })
-      .filter((x) => x && x.rate > 0)
-      .sort((a, b) => b.rate - a.rate)
-      .slice(0, 5);
+    const wrongRates = questionStats(list).slice(0, 5);
     const hard = wrongRates.length
       ? wrongRates.map((q) => `<div class="bar"><span>S${q.num}</span><div class="track"><i style="width:${q.rate * 100}%"></i></div><span>%${Math.round(q.rate * 100)}</span></div>`).join('')
       : '<p class="muted small">Henüz yanlış yapılan soru yok.</p>';
@@ -596,22 +637,34 @@
       `<div class="card insight"><h3>En çok yanlış yapılan sorular</h3>${hard}</div>`;
   }
 
+  function renderFilters() {
+    const quizzes = [...new Set(state.results.map((r) => r.quiz || 'Sınav'))].sort(byTr);
+    const classes = [...new Set(state.results.map((r) => infoOf(r).cls || NOCLASS))].sort(byTr);
+    if (filt.quiz && !quizzes.includes(filt.quiz)) filt.quiz = '';
+    if (filt.cls && !classes.includes(filt.cls)) filt.cls = '';
+    const count = (fn) => state.results.filter(fn).length;
+    $('fQuiz').innerHTML = `<option value="">Tüm sınavlar</option>` + quizzes.map((q) => `<option value="${esc(q)}"${q === filt.quiz ? ' selected' : ''}>${esc(q)} (${count((r) => (r.quiz || 'Sınav') === q)})</option>`).join('');
+    $('fClass').innerHTML = `<option value="">Tüm sınıflar</option>` + classes.map((c) => `<option value="${esc(c)}"${c === filt.cls ? ' selected' : ''}>${esc(c)} (${count((r) => (infoOf(r).cls || NOCLASS) === c)})</option>`).join('');
+    $('resultFilters').hidden = !state.results.length;
+  }
+  $('fQuiz').addEventListener('change', (e) => { filt.quiz = e.target.value; renderResults(); });
+  $('fClass').addEventListener('change', (e) => { filt.cls = e.target.value; renderResults(); });
+
   function renderResults() {
-    const list = state.results;
-    const pcts = list.map((r) => (r.total ? (r.correct / r.total) * 100 : 0));
+    renderFilters();
+    const list = filteredResults();
+    const pcts = list.map((r) => infoOf(r).pct);
     const avg = pcts.length ? pcts.reduce((a, b) => a + b, 0) / pcts.length : 0;
     $('summary').innerHTML = list.length
-      ? `<div class="stat"><b>${list.length}</b><span>Okunan kâğıt</span></div><div class="stat"><b>%${Math.round(avg)}</b><span>Ortalama</span></div><div class="stat"><b>%${Math.round(Math.max(...pcts))}</b><span>En yüksek</span></div>`
-      : '<div class="empty">Henüz kayıtlı kâğıt yok.<br>Tara sekmesinden başla.</div>';
+      ? `<div class="stat"><b>${list.length}</b><span>Okunan kâğıt</span></div><div class="stat"><b>%${Math.round(avg)}</b><span>Ortalama</span></div><div class="stat"><b>%${Math.max(...pcts)}</b><span>En yüksek</span></div>`
+      : `<div class="empty">${state.results.length ? 'Bu filtreye uyan kâğıt yok.' : 'Henüz kayıtlı kâğıt yok.<br>Tara sekmesinden başla.'}</div>`;
+    $('exportBar').hidden = !state.results.length;
     renderInsights(list, pcts);
     $('resultList').innerHTML = '';
-    list.forEach((r, i) => {
+    list.forEach((r) => {
       const div = document.createElement('div');
       div.className = 'result';
-      const st = studentOf(r.number);
-      const name = r.name || (st && st.name) || '';
-      const cls = r.cls || (st && st.cls) || '';
-      const pct = r.total ? Math.round((r.correct / r.total) * 100) : 0;
+      const { name, cls, pct } = infoOf(r);
       div.innerHTML = `<div class="badge ${pctClass(pct)}">${pct}</div><div class="who"><b>${esc(name || 'Adsız öğrenci')}</b><small>No ${esc(r.number || '—')}${cls ? ' · ' + esc(cls) : ''} · ${esc(r.quiz || 'Quiz')}</small></div><span class="score-text">${r.correct}/${r.total}</span>`;
       div.classList.add('tappable');
       div.onclick = () => {
@@ -633,7 +686,7 @@
       const del = document.createElement('button');
       del.className = 'del';
       del.textContent = '✕';
-      del.onclick = (ev) => { ev.stopPropagation(); state.results.splice(i, 1); save('results', state.results); renderResults(); };
+      del.onclick = (ev) => { ev.stopPropagation(); state.results.splice(state.results.indexOf(r), 1); save('results', state.results); renderResults(); };
       div.appendChild(del);
       $('resultList').appendChild(div);
     });
@@ -658,18 +711,97 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
 
-  $('csvBtn').textContent = 'Excel indir';
+  const safeSheetName = (name, used) => {
+    let base = name.replace(/[\[\]:*?/\\]/g, '-').slice(0, 28) || 'Sayfa';
+    let n = base;
+    let i = 2;
+    while (used.has(n.toLowerCase())) n = `${base.slice(0, 26)} ${i++}`;
+    used.add(n.toLowerCase());
+    return n;
+  };
+
+  const stats = (items) => {
+    const pcts = items.map((r) => infoOf(r).pct);
+    return {
+      n: pcts.length,
+      avg: pcts.length ? Math.round(pcts.reduce((a, b) => a + b, 0) / pcts.length) : 0,
+      max: pcts.length ? Math.max(...pcts) : 0,
+      min: pcts.length ? Math.min(...pcts) : 0,
+      pass: pcts.filter((p) => p >= 50).length,
+    };
+  };
+
+  const sortByScore = (items) =>
+    items.map((r) => ({ r, ...infoOf(r) })).sort((a, b) => b.pct - a.pct || byTr(a.name, b.name));
+
+  const markRow = (r) => {
+    const key = keyForQuiz(r.quiz);
+    return r.answers.map((a, i) => (a >= 0 && a === key[i] ? '✓' : a === -1 ? '–' : a === -2 ? '*' : LAYOUT.CHOICES[a]));
+  };
+
   $('csvBtn').addEventListener('click', () => {
-    const head = ['Quiz', 'Numara', 'Ad Soyad', 'Sınıf', 'Doğru', 'Toplam', ...LAYOUT.questions.map((q) => 'S' + q.num)];
-    const rows = state.results.map((r) => {
-      const st = studentOf(r.number);
-      const ans = r.answers.map((a) => (a === -1 ? '' : a === -2 ? '*' : LAYOUT.CHOICES[a]));
-      return [r.quiz, r.number, r.name || (st && st.name) || '', r.cls || (st && st.cls) || '', r.correct, r.total, ...ans];
-    });
-    const sheet = XLSX.utils.aoa_to_sheet([head, ...rows]);
+    const list = filteredResults();
+    if (!list.length) return alert('İndirilecek sonuç yok.');
+    const groups = groupResults(list);
+    const used = new Set(['özet', 'tüm sonuçlar']);
+    const head = ['Sıra', 'Numara', 'Ad Soyad', 'Sınıf', 'Sınav', 'Doğru', 'Yanlış', 'Boş', 'Puan (%)', ...LAYOUT.questions.map((q) => 'S' + q.num)];
+    const qCols = LAYOUT.questions.length;
+    const widths = [{ wch: 6 }, { wch: 10 }, { wch: 26 }, { wch: 9 }, { wch: 18 }, { wch: 7 }, { wch: 7 }, { wch: 6 }, { wch: 10 }, ...Array(qCols).fill({ wch: 4 })];
+    const rowOf = (x, rank) => [rank, x.r.number, x.name, x.cls, x.r.quiz || 'Sınav', x.r.correct, x.wrong, x.blank, x.pct, ...markRow(x.r)];
+
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, sheet, 'Sonuçlar');
-    downloadWorkbook(wb, 'sonuclar.xlsx');
+    const add = (name, aoa, cols) => {
+      const sh = XLSX.utils.aoa_to_sheet(aoa);
+      sh['!cols'] = cols;
+      sh['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: aoa.length - 1, c: aoa[0].length - 1 } }) };
+      XLSX.utils.book_append_sheet(wb, sh, name);
+    };
+
+    const sum = [['Sınıf', 'Sınav', 'Öğrenci sayısı', 'Ortalama (%)', 'En yüksek (%)', 'En düşük (%)', '50 ve üzeri']];
+    groups.forEach((g) => { const s = stats(g.items); sum.push([g.cls, g.quiz, s.n, s.avg, s.max, s.min, s.pass]); });
+    const all = stats(list);
+    sum.push(['TOPLAM', '', all.n, all.avg, all.max, all.min, all.pass]);
+    add('Özet', sum, [{ wch: 12 }, { wch: 22 }, { wch: 15 }, { wch: 13 }, { wch: 14 }, { wch: 13 }, { wch: 12 }]);
+
+    const allRows = groups.flatMap((g) => sortByScore(g.items).map((x, i) => rowOf(x, i + 1)));
+    add('Tüm Sonuçlar', [head, ...allRows], widths);
+    groups.forEach((g) => add(safeSheetName(`${g.cls} ${g.quiz}`, used), [head, ...sortByScore(g.items).map((x, i) => rowOf(x, i + 1))], widths));
+
+    const tag = [filt.quiz, filt.cls].filter(Boolean).join('-').replace(/[^\p{L}\p{N}-]+/gu, '_');
+    downloadWorkbook(wb, `sonuclar${tag ? '-' + tag : ''}.xlsx`);
+  });
+
+  // PDF raporu: sınıf / sınav başına bir sayfa; tarayıcının "PDF olarak kaydet" seçeneğiyle indirilir
+  function reportHtml(groups) {
+    const date = new Date().toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' });
+    return groups.map((g) => {
+      const rows = sortByScore(g.items);
+      const s = stats(g.items);
+      const exam = exams.find((e) => e.name === g.quiz);
+      const absent = exam && g.cls !== NOCLASS
+        ? state.students.filter((st) => st.cls === g.cls && !state.results.some((r) => r.number === st.number && r.quiz === g.quiz))
+        : [];
+      const hard = questionStats(g.items).slice(0, 5);
+      const body = rows.map((x, i) => `<tr><td><span class="rk r${i < 3 ? i + 1 : 0}">${i + 1}</span></td><td>${esc(x.r.number)}</td><td class="nm">${esc(x.name || 'Adsız öğrenci')}</td><td>${x.r.correct}/${x.r.total}</td><td>${x.wrong}</td><td>${x.blank}</td><td class="pb"><div><i style="width:${x.pct}%;background:${pctColor(x.pct)}"></i></div></td><td><b style="color:${pctColor(x.pct)}">%${x.pct}</b></td></tr>`).join('');
+      return `<section class="report">
+        <div class="rp-head"><div><small>${esc(date)}</small><h1>${esc(g.cls)} · ${esc(g.quiz)}</h1></div><div class="rp-logo">Optik Okuyucu</div></div>
+        <div class="rp-stats">
+          <div><b>${s.n}</b><span>Öğrenci</span></div><div><b>%${s.avg}</b><span>Ortalama</span></div>
+          <div><b>%${s.max}</b><span>En yüksek</span></div><div><b>%${s.min}</b><span>En düşük</span></div>
+          <div><b>${s.pass}/${s.n}</b><span>50 ve üzeri</span></div>
+        </div>
+        <table><thead><tr><th>#</th><th>No</th><th>Ad Soyad</th><th>Doğru</th><th>Yanlış</th><th>Boş</th><th>Başarı</th><th>Puan</th></tr></thead><tbody>${body}</tbody></table>
+        ${hard.length ? `<div class="rp-box"><h2>En çok yanlış yapılan sorular</h2>${hard.map((q) => `<div class="rp-bar"><span>Soru ${q.num}</span><div><i style="width:${q.rate * 100}%"></i></div><span>%${Math.round(q.rate * 100)}</span></div>`).join('')}</div>` : ''}
+        ${absent.length ? `<div class="rp-box"><h2>Kâğıdı okunmayanlar (${absent.length})</h2><p>${absent.map((a) => esc(a.name)).join(', ')}</p></div>` : ''}
+      </section>`;
+    }).join('');
+  }
+
+  $('pdfBtn').addEventListener('click', () => {
+    const list = filteredResults();
+    if (!list.length) return alert('Rapor için sonuç yok.');
+    $('printArea').innerHTML = reportHtml(groupResults(list));
+    window.print();
   });
 
   // Öğrenciler
@@ -736,10 +868,29 @@
     renderStudents();
   });
 
+  let stClassFilter = '';
   function renderStudents() {
     $('studentCount').textContent = state.students.length;
-    $('studentList').innerHTML = state.students.length
-      ? state.students.map((s) => `<div class="result tappable" data-n="${esc(s.number)}"><div class="badge idb">${esc(s.number.slice(-3))}</div><div class="who"><b>${esc(s.name)}</b><small>No ${esc(s.number)}${s.cls ? ' · ' + esc(s.cls) : ''}</small></div><button class="del" data-del="${esc(s.number)}">✕</button></div>`).join('')
+    const classes = [...new Set(state.students.map((s) => s.cls || NOCLASS))].sort(byTr);
+    if (stClassFilter && !classes.includes(stClassFilter)) stClassFilter = '';
+    $('classChips').innerHTML = classes.length > 1 || stClassFilter
+      ? [''].concat(classes).map((c) => {
+          const n = c ? state.students.filter((s) => (s.cls || NOCLASS) === c).length : state.students.length;
+          return `<button class="chip${c === stClassFilter ? ' on' : ''}" data-c="${esc(c)}">${esc(c || 'Tümü')} <b>${n}</b></button>`;
+        }).join('')
+      : '';
+    $('classChips').querySelectorAll('button').forEach((b) => { b.onclick = () => { stClassFilter = b.dataset.c; renderStudents(); }; });
+
+    const visible = state.students.filter((s) => !stClassFilter || (s.cls || NOCLASS) === stClassFilter);
+    const row = (s) => `<div class="result tappable" data-n="${esc(s.number)}"><div class="badge idb">${esc(s.number.slice(-3))}</div><div class="who"><b>${esc(s.name)}</b><small>No ${esc(s.number)}</small></div><button class="del" data-del="${esc(s.number)}">✕</button></div>`;
+    $('studentList').innerHTML = visible.length
+      ? classes
+          .filter((c) => !stClassFilter || c === stClassFilter)
+          .map((c) => {
+            const members = visible.filter((s) => (s.cls || NOCLASS) === c).sort((a, b) => byTr(a.name, b.name));
+            return `<h4 class="grp">${esc(c)} <span>${members.length} öğrenci</span></h4>${members.map(row).join('')}`;
+          })
+          .join('')
       : '<div class="empty">Henüz öğrenci yok.<br>Aşağıdan ekle ya da Excel yükle.</div>';
     $('studentList').querySelectorAll('.result').forEach((row) => {
       row.onclick = () => {

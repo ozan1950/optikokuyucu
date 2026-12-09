@@ -1,4 +1,4 @@
-const CACHE = 'optik-v11';
+const CACHE = 'optik-v12';
 const FILES = ['./', 'index.html', 'style.css', 'vendor/xlsx.mini.min.js', 'layout.js', 'scanner.js', 'app.js', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))));

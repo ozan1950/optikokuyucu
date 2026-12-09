@@ -99,13 +99,18 @@
     </section>
 
     <section id="tab-results" class="tab">
+      <div id="resultFilters" class="card filters" hidden>
+        <label>Sınav <select id="fQuiz"></select></label>
+        <label>Sınıf <select id="fClass"></select></label>
+      </div>
       <div id="summary" class="stats"></div>
       <div id="insights"></div>
       <div id="resultList"></div>
-      <div class="row actions">
-        <button id="csvBtn">Excel indir</button>
-        <button id="clearBtn" class="danger">Tümünü sil</button>
+      <div id="exportBar" class="row actions" hidden>
+        <button id="csvBtn" class="primary">Excel indir</button>
+        <button id="pdfBtn" class="primary">PDF rapor</button>
       </div>
+      <button id="clearBtn" class="danger wide">Tüm sonuçları sil</button>
     </section>
 
     <section id="tab-students" class="tab">
@@ -126,6 +131,7 @@
         <p class="muted small">Listedeki bir öğrenciye dokunursan bilgileri buraya gelir, düzenleyip güncelleyebilirsin.</p>
       </div>
       <p id="importReport" class="notice" hidden></p>
+      <div id="classChips" class="chips"></div>
       <div id="studentList"></div>
       <button id="clearStudentsBtn" class="danger wide">Öğrenci listesini sil</button>
     </section>
