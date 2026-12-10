@@ -25,7 +25,7 @@ const Scanner = (() => {
     return { gray, w, h };
   }
 
-  function adaptiveThreshold(gray, w, h) {
+  function adaptiveThreshold(gray, w, h, k) {
     const integral = new Float64Array((w + 1) * (h + 1));
     for (let y = 0; y < h; y++) {
       let row = 0;
@@ -45,7 +45,7 @@ const Scanner = (() => {
         const sum =
           integral[y1 * (w + 1) + x1] - integral[y0 * (w + 1) + x1] - integral[y1 * (w + 1) + x0] + integral[y0 * (w + 1) + x0];
         const mean = sum / ((x1 - x0) * (y1 - y0));
-        if (gray[y * w + x] < mean * 0.7) dark[y * w + x] = 1;
+        if (gray[y * w + x] < mean * k) dark[y * w + x] = 1;
       }
     }
     return dark;
@@ -84,7 +84,7 @@ const Scanner = (() => {
       if (bw < minSize || bh < minSize || bw > maxSize || bh > maxSize) continue;
       const aspect = bw / bh;
       if (aspect < 0.6 || aspect > 1.6) continue;
-      if (area / (bw * bh) < 0.62) continue; // döndürülmüş kare, sınırlayıcı kutunun daha azını doldurur
+      if (area / (bw * bh) < 0.55) continue; // döndürülmüş kare, sınırlayıcı kutunun daha azını doldurur
       found.push({ x: sx / area, y: sy / area, size: Math.max(bw, bh) });
     }
     return found;
@@ -207,26 +207,55 @@ const Scanner = (() => {
     return best;
   }
 
+  // Dairenin çevresindeki kâğıt parlaklığı; gölge ve ışık farkını yok sayar
+  function ringMedian(gray, w, h, project, b, r) {
+    const vals = [];
+    for (const rr of [r + 0.9, r + 1.4]) {
+      for (let a = 0; a < 16; a++) {
+        const ang = (a / 16) * Math.PI * 2;
+        const [px, py] = project(b.x + Math.cos(ang) * rr, b.y + Math.sin(ang) * rr);
+        const ix = Math.round(px), iy = Math.round(py);
+        if (ix >= 0 && iy >= 0 && ix < w && iy < h) vals.push(gray[iy * w + ix]);
+      }
+    }
+    if (vals.length < 8) return null;
+    vals.sort((p, q) => p - q);
+    return vals[Math.floor(vals.length * 0.6)];
+  }
+
   function scan(src, opts = {}) {
     const { gray, w, h } = toGray(src, opts.maxSide || MAX_SIDE);
-    const dark = adaptiveThreshold(gray, w, h);
-    const corners = pickCorners(findMarkerCandidates(dark, w, h), w, h);
+    let corners = null;
+    let cands = [];
+    for (const k of [0.7, 0.85]) {
+      cands = findMarkerCandidates(adaptiveThreshold(gray, w, h, k), w, h);
+      corners = pickCorners(cands, w, h);
+      if (corners) break;
+    }
     if (!corners) {
-      return { ok: false, width: w, height: h, error: 'Köşelerdeki 4 siyah kare bulunamadı. Kâğıdın tamamı, dik ve iyi ışıkta görünsün.' };
+      return { ok: false, width: w, height: h, cands, error: 'Köşelerdeki 4 siyah kare bulunamadı. Kâğıdın tamamı, dik ve iyi ışıkta görünsün.' };
     }
     const project = solveHomography(LAYOUT.MARKERS, corners.map((c) => [c.x, c.y]));
 
-    const ref = percentile(
+    const globalRef = percentile(
       LAYOUT.questions.flatMap((q) => q.bubbles.map((b) => bubbleMean(gray, w, h, project, b, LAYOUT.Q_RADIUS * 0.65))),
       0.8
     );
-    const darknessOf = (b, r) => Math.max(0, 1 - bubbleMean(gray, w, h, project, b, r * 0.65) / ref);
+    const darknessOf = (b, r) => {
+      const ring = ringMedian(gray, w, h, project, b, r);
+      const ref = ring ? Math.max(ring, globalRef * 0.6) : globalRef;
+      return Math.max(0, 1 - bubbleMean(gray, w, h, project, b, r * 0.65) / ref);
+    };
 
     const answers = LAYOUT.questions.map((q) => classify(q.bubbles.map((b) => darknessOf(b, LAYOUT.Q_RADIUS))));
-    const digits = LAYOUT.digitCols.map((col) => classify(col.map((b) => darknessOf(b, LAYOUT.D_RADIUS))));
+    const digits = LAYOUT.digitCols.map((col) => {
+      const d = col.map((b) => darknessOf(b, LAYOUT.D_RADIUS));
+      const base = percentile(d, 0.5); // sütunda tek daire boyalı; ortanca boş dairenin (rakam izi dahil) koyuluğudur
+      return classify(d.map((v) => Math.max(0, v - base)));
+    });
     const number = digits.every((d) => d >= 0) ? digits.join('') : '';
 
-    return { ok: true, answers, digits, number, project, corners, width: w, height: h };
+    return { ok: true, answers, digits, number, project, corners, cands, width: w, height: h };
   }
 
   return { scan };

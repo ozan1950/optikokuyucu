@@ -4,25 +4,25 @@ const LAYOUT = (() => {
   const CHOICES = ['A', 'B', 'C', 'D'];
   // Sıra: sol-üst, sağ-üst, sağ-alt, sol-alt (merkez noktaları). Sol-üst kare daha büyüktür; kâğıdın yönü böyle anlaşılır.
   const MARKERS = [[15, 15], [195, 15], [195, 282], [15, 282]];
-  const MARKER_SIZES = [14, 10, 10, 10];
-  const Q_RADIUS = 3.2;
-  const D_RADIUS = 2.8;
+  const MARKER_SIZES = [16, 12, 12, 12];
+  const Q_RADIUS = 3.8;
+  const D_RADIUS = 3.3;
   const NUMBER_DIGITS = 6;
 
   const digitCols = Array.from({ length: NUMBER_DIGITS }, (_, i) =>
-    Array.from({ length: 10 }, (_, d) => ({ digit: d, x: 133 + i * 10, y: 46 + d * 6.2 }))
+    Array.from({ length: 10 }, (_, d) => ({ digit: d, x: 128 + i * 10.5, y: 42 + d * 8 }))
   );
 
   const questions = Array.from({ length: QUESTION_COUNT }, (_, i) => {
     const col = i < 10 ? 0 : 1;
     const row = i % 10;
-    const baseX = col === 0 ? 32 : 112;
-    const y = 122 + row * 13.5;
+    const baseX = col === 0 ? 28 : 112;
+    const y = 139 + row * 13;
     return {
       num: i + 1,
       labelX: baseX,
       y,
-      bubbles: CHOICES.map((c, k) => ({ choice: c, x: baseX + 12 + k * 11, y })),
+      bubbles: CHOICES.map((c, k) => ({ choice: c, x: baseX + 12 + k * 12.5, y })),
     };
   });
 
@@ -51,20 +51,20 @@ function renderSheetSVG(title) {
   parts.push('<line x1="83" y1="60" x2="112" y2="60" stroke="#000" stroke-width="0.3"/>');
 
   const noMid = (L.digitCols[0][0].x + L.digitCols[L.NUMBER_DIGITS - 1][0].x) / 2;
-  text(noMid, 38, 'ÖĞRENCİ NUMARASI', 4, 'middle', 'bold');
+  text(noMid, 35, 'ÖĞRENCİ NUMARASI', 4, 'middle', 'bold');
   L.digitCols.forEach((col) =>
     col.forEach((b) => {
       parts.push(`<circle cx="${b.x}" cy="${b.y}" r="${L.D_RADIUS}" fill="none" stroke="#000" stroke-width="0.35"/>`);
       parts.push(
-        `<text x="${b.x}" y="${b.y + 1.05}" font-size="3" text-anchor="middle" fill="#777" font-family="Arial, sans-serif">${b.digit}</text>`
+        `<text x="${b.x}" y="${b.y + 1.2}" font-size="3.4" text-anchor="middle" fill="#777" font-family="Arial, sans-serif">${b.digit}</text>`
       );
     })
   );
 
-  text(105, 108, 'Her soru için yalnızca bir daireyi tamamen boyayın.', 3.4, 'middle');
+  text(105, 124, 'Her soru için yalnızca bir daireyi tamamen boyayın.', 3.4, 'middle');
   [0, 1].forEach((col) => {
     const first = L.questions[col * 10];
-    first.bubbles.forEach((b) => text(b.x, 117, b.choice, 4, 'middle', 'bold'));
+    first.bubbles.forEach((b) => text(b.x, first.y - 8.5, b.choice, 4, 'middle', 'bold'));
   });
   L.questions.forEach((q) => {
     text(q.labelX, q.y + 1.4, `${q.num}.`, 4, 'end');

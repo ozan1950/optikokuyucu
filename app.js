@@ -312,7 +312,7 @@
   });
 
   // Canlı kamera
-  const live = { stream: null, running: false, paused: false, candSig: null, candCount: 0, doneSig: null, doneNumber: null, lost: 0, session: 0, audio: null, wake: null };
+  const live = { stream: null, running: false, paused: false, candSig: null, candCount: 0, doneSig: null, doneNumber: null, lost: 0, session: 0, audio: null, wake: null, hist: [], torch: false };
   const STABLE_FRAMES = 4;
 
   function beep(ok) {
@@ -346,6 +346,14 @@
       const video = $('liveVideo');
       video.srcObject = live.stream;
       await video.play();
+      const track = live.stream.getVideoTracks()[0];
+      const caps = track?.getCapabilities?.() || {};
+      const adv = {};
+      if (caps.focusMode?.includes('continuous')) adv.focusMode = 'continuous';
+      if (caps.exposureMode?.includes('continuous')) adv.exposureMode = 'continuous';
+      if (Object.keys(adv).length) track.applyConstraints({ advanced: [adv] }).catch(() => {});
+      $('torchBtn').hidden = !caps.torch;
+      $('torchBtn').textContent = '🔦 Flaş';
     } catch (e) {
       live.stream?.getTracks().forEach((t) => t.stop());
       live.stream = null;
@@ -359,7 +367,7 @@
     const video = $('liveVideo');
     live.running = true;
     live.paused = false;
-    Object.assign(live, { candSig: null, candCount: 0, doneSig: null, doneNumber: null, lost: 0, scanned: 0 });
+    Object.assign(live, { candSig: null, candCount: 0, doneSig: null, doneNumber: null, lost: 0, scanned: 0, hist: [], torch: false });
     live.session++;
     $('livePanel').hidden = false;
     $('scanHome').hidden = true;
@@ -409,27 +417,69 @@
       live.candSig = null;
       live.candCount = 0;
       $('liveBox').className = 'livebox searching';
-      if (++live.lost >= 8) {
+      live.lost++;
+      if (live.lost >= 3) live.hist = [];
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = Math.max(2, res.width / 300);
+      (res.cands || []).forEach((c) => ctx.strokeRect(c.x - c.size / 2, c.y - c.size / 2, c.size, c.size));
+      if (live.lost >= 8) {
         live.doneSig = null;
         live.doneNumber = null;
-        setStatus('Kâğıdı kameraya göster', '');
+      }
+      if (live.lost >= 3) {
+        const n = (res.cands || []).length;
+        setStatus(n ? `Köşe kareleri tam görünmüyor (${Math.min(n, 4)}/4). Kâğıdın dört köşesi çerçevede, ışık yeterli olsun.` : 'Kâğıdı kameraya göster; dört köşedeki siyah kareler görünsün.', '');
       }
       return;
     }
     live.lost = 0;
     $('liveBox').className = 'livebox found';
-    const sig = res.answers.join(',') + '|' + res.number;
-    live.candCount = sig === live.candSig ? live.candCount + 1 : 1;
+    live.hist.push(res);
+    if (live.hist.length > 8) live.hist.shift();
+    const recent = live.hist.slice(-STABLE_FRAMES);
+    const c = consensus(recent);
+    const sig = c.answers.join(',') + '|' + c.number;
+    live.candCount = recent.length >= STABLE_FRAMES && c.agree >= STABLE_FRAMES - 1 ? STABLE_FRAMES : 0;
     live.candSig = sig;
 
-    const done = sig === live.doneSig || (res.number && res.number === live.doneNumber);
+    const done = sig === live.doneSig || (c.number && c.number === live.doneNumber);
     drawQuad(ctx, res, done ? '#16a34a' : '#f59e0b');
-    drawMarks(ctx, res);
+    drawMarks(ctx, { ...res, answers: c.answers });
 
     if (done) return setStatus('✓ Okundu — sıradaki kâğıdı göster', 'ok');
-    if (live.candCount < STABLE_FRAMES) return setStatus('Okunuyor… sabit tut', '');
-    accept(res, sig);
+    if (live.candCount < STABLE_FRAMES) return setStatus(live.hist.length > 12 ? 'Net okunamıyor. Kamerayı sabit tut, ışığı artır ya da "Şimdi oku"ya bas.' : 'Okunuyor… sabit tut', '');
+    accept({ ...res, answers: c.answers, number: c.number }, sig);
   }
+
+  // Son karelerdeki cevapların oylamasıyla tek bir kararlı sonuç çıkarır; tek karedeki gürültü okumayı bozmaz
+  function consensus(frames) {
+    const vote = (vals) => {
+      const m = new Map();
+      vals.forEach((v) => m.set(v, (m.get(v) || 0) + 1));
+      return [...m].sort((a, b) => b[1] - a[1])[0];
+    };
+    const answers = LAYOUT.questions.map((_, i) => vote(frames.map((f) => f.answers[i]))[0]);
+    const nums = frames.map((f) => f.number).filter(Boolean);
+    const [topNum, topCount] = nums.length ? vote(nums) : ['', 0];
+    const number = topCount >= Math.min(2, frames.length) ? topNum : '';
+    const agree = frames.filter((f) => f.answers.filter((a, i) => a !== answers[i]).length <= 1 && (!f.number || f.number === number)).length;
+    return { answers, number, agree };
+  }
+
+  $('snapBtn').addEventListener('click', () => {
+    if (!live.running || live.paused) return;
+    if (!live.hist.length) return setStatus('Kâğıt görünmüyor; dört köşe çerçevede olsun.', '');
+    const c = consensus(live.hist.slice(-5));
+    accept({ ...live.hist[live.hist.length - 1], answers: c.answers, number: c.number }, c.answers.join(',') + '|' + c.number);
+  });
+
+  $('torchBtn').addEventListener('click', async () => {
+    const track = live.stream?.getVideoTracks()[0];
+    if (!track) return;
+    live.torch = !live.torch;
+    try { await track.applyConstraints({ advanced: [{ torch: live.torch }] }); } catch { live.torch = !live.torch; }
+    $('torchBtn').textContent = live.torch ? '🔦 Flaşı kapat' : '🔦 Flaş';
+  });
 
   function accept(res, sig) {
     live.doneSig = sig;
@@ -959,7 +1009,7 @@
   const sheetSvg = () => renderSheetSVG('CEVAP KAĞIDI');
   $('sheetPreview').innerHTML = sheetSvg();
   $('printBtn').addEventListener('click', () => {
-    $('printArea').innerHTML = `<div class="quad">${sheetSvg().repeat(4)}</div>`;
+    $('printArea').innerHTML = `<div class="quad">${`<div class="cell">${sheetSvg()}</div>`.repeat(4)}</div>`;
     window.print();
   });
 
