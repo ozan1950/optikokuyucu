@@ -10,7 +10,7 @@ const LAYOUT = (() => {
   const NUMBER_DIGITS = 6;
 
   const digitCols = Array.from({ length: NUMBER_DIGITS }, (_, i) =>
-    Array.from({ length: 10 }, (_, d) => ({ digit: d, x: 128 + i * 10.5, y: 42 + d * 8 }))
+    Array.from({ length: 10 }, (_, d) => ({ digit: d, x: 128 + i * 10.5, y: 47 + d * 8 }))
   );
 
   const questions = Array.from({ length: QUESTION_COUNT }, (_, i) => {
@@ -42,7 +42,7 @@ function renderSheetSVG(title) {
     parts.push(`<rect x="${x - s / 2}" y="${y - s / 2}" width="${s}" height="${s}" fill="#000"/>`);
   });
 
-  text(105, 27, title || 'CEVAP KAĞIDI', 6, 'middle', 'bold');
+  text(105, 24, title || 'CEVAP KAĞIDI', 6, 'middle', 'bold');
   text(25, 44, 'Ad Soyad:', 4);
   parts.push('<line x1="25" y1="48" x2="112" y2="48" stroke="#000" stroke-width="0.3"/>');
   text(25, 60, 'Sınıf:', 4);
@@ -51,7 +51,8 @@ function renderSheetSVG(title) {
   parts.push('<line x1="83" y1="60" x2="112" y2="60" stroke="#000" stroke-width="0.3"/>');
 
   const noMid = (L.digitCols[0][0].x + L.digitCols[L.NUMBER_DIGITS - 1][0].x) / 2;
-  text(noMid, 35, 'ÖĞRENCİ NUMARASI', 4, 'middle', 'bold');
+  text(noMid, 30, 'ÖĞRENCİ NUMARASI', 4, 'middle', 'bold');
+  L.digitCols.forEach((col) => parts.push(`<rect x="${col[0].x - 4}" y="32" width="8" height="9" fill="none" stroke="#000" stroke-width="0.35"/>`));
   L.digitCols.forEach((col) =>
     col.forEach((b) => {
       parts.push(`<circle cx="${b.x}" cy="${b.y}" r="${L.D_RADIUS}" fill="none" stroke="#000" stroke-width="0.35"/>`);
@@ -61,15 +62,11 @@ function renderSheetSVG(title) {
     })
   );
 
-  text(105, 124, 'Her soru için yalnızca bir daireyi tamamen boyayın.', 3.4, 'middle');
-  [0, 1].forEach((col) => {
-    const first = L.questions[col * 10];
-    first.bubbles.forEach((b) => text(b.x, first.y - 8.5, b.choice, 4, 'middle', 'bold'));
-  });
+  text(105, 127, 'Her soru için yalnızca bir daireyi tamamen boyayın.', 3.4, 'middle');
   L.questions.forEach((q) => {
     text(q.labelX, q.y + 1.4, `${q.num}.`, 4, 'end');
     q.bubbles.forEach((b) =>
-      parts.push(`<circle cx="${b.x}" cy="${b.y}" r="${L.Q_RADIUS}" fill="none" stroke="#000" stroke-width="0.4"/>`)
+      parts.push(`<circle cx="${b.x}" cy="${b.y}" r="${L.Q_RADIUS}" fill="none" stroke="#000" stroke-width="0.4"/><text x="${b.x}" y="${b.y + 1.25}" font-size="3.6" text-anchor="middle" fill="#777" font-family="Arial, sans-serif">${b.choice}</text>`)
     );
   });
 
