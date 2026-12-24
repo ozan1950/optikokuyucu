@@ -387,49 +387,80 @@ const Scanner = (() => {
     };
   }
 
-  // Kâğıt eğriliği veya lens bozulmasından doğan 1-2 mm kaymaları basılı daire kenarlarına hizalayarak giderir
+  // Kâğıt eğriliği veya geniş açı lens bozulmasından doğan kaymaları basılı daire kenarlarına hizalayarak giderir.
+  // Dolu şıkların hizalamayı kendine çekmemesi için her dairenin kontrast katkısı üst sınırlıdır (clamped).
   const RIM_ANGLES_Q = Array.from({ length: 8 }, (_, i) => (i / 8) * Math.PI * 2);
   const RIM_ANGLES_D = [0, 0.65, 2.49, Math.PI, 3.79, 5.63]; // üst-alt komşu rakamlara çarpmayan açılar
 
-  function refineBlockOffset(gray, w, h, project, bubbles, radius, isDigit) {
+  function evalRimAlignment(gray, w, h, project, bubbles, radius, isDigit, dx, dy) {
     const angles = isDigit ? RIM_ANGLES_D : RIM_ANGLES_Q;
-    const step = Math.max(1, Math.floor(bubbles.length / 20));
+    const rOuter = radius + (isDigit ? 1.15 : 1.3);
+    let total = 0;
+    for (let i = 0; i < bubbles.length; i++) {
+      const bx = bubbles[i].x + dx;
+      const by = bubbles[i].y + dy;
+      let rimSum = 0, outSum = 0;
+      for (let a = 0; a < angles.length; a++) {
+        const ca = Math.cos(angles[a]);
+        const sa = Math.sin(angles[a]);
+        const [rx, ry] = project(bx + ca * radius, by + sa * radius);
+        const [ox, oy] = project(bx + ca * rOuter, by + sa * rOuter);
+        rimSum += sampleGray(gray, w, h, rx, ry);
+        outSum += sampleGray(gray, w, h, ox, oy);
+      }
+      // Her dairenin katkısını kırp ki tek bir dolu şık 3 boş dairenin kenar hizasını bozmasın
+      const diff = (outSum - rimSum) / angles.length;
+      total += Math.max(-20, Math.min(42, diff));
+    }
+    return bubbles.length ? total / bubbles.length : -1e9;
+  }
+
+  function refineBlockOffset(gray, w, h, project, bubbles, radius, isDigit) {
+    const step = Math.max(1, Math.floor(bubbles.length / 24));
     const subset = [];
     for (let i = 0; i < bubbles.length; i += step) subset.push(bubbles[i]);
 
-    const rOuter = radius + (isDigit ? 1.15 : 1.3);
-    const evalOffset = (dx, dy) => {
-      let rimSum = 0, outSum = 0, n = 0;
-      for (let i = 0; i < subset.length; i++) {
-        const bx = subset[i].x + dx;
-        const by = subset[i].y + dy;
-        for (let a = 0; a < angles.length; a++) {
-          const ca = Math.cos(angles[a]);
-          const sa = Math.sin(angles[a]);
-          const [rx, ry] = project(bx + ca * radius, by + sa * radius);
-          const [ox, oy] = project(bx + ca * rOuter, by + sa * rOuter);
-          rimSum += sampleGray(gray, w, h, rx, ry);
-          outSum += sampleGray(gray, w, h, ox, oy);
-          n++;
-        }
-      }
-      return n ? (outSum - rimSum) / n : -1e9;
-    };
-
-    let bestX = 0, bestY = 0, bestScore = evalOffset(0, 0);
-    for (let dy = -1.6; dy <= 1.61; dy += 0.8) {
-      for (let dx = -1.6; dx <= 1.61; dx += 0.8) {
+    let bestX = 0, bestY = 0;
+    let bestScore = evalRimAlignment(gray, w, h, project, subset, radius, isDigit, 0, 0);
+    // Geniş kaba tarama (±2.4 mm, 0.6 mm adım — ince çember çizgisini atlamaz)
+    for (let dy = -2.4; dy <= 2.41; dy += 0.6) {
+      for (let dx = -2.4; dx <= 2.41; dx += 0.6) {
         if (dx === 0 && dy === 0) continue;
-        const s = evalOffset(dx, dy);
+        const s = evalRimAlignment(gray, w, h, project, subset, radius, isDigit, dx, dy) - Math.hypot(dx, dy) * 0.25;
         if (s > bestScore) { bestScore = s; bestX = dx; bestY = dy; }
       }
     }
     const cx = bestX, cy = bestY;
-    for (let dy = -0.35; dy <= 0.36; dy += 0.35) {
-      for (let dx = -0.35; dx <= 0.36; dx += 0.35) {
+    for (let dy = -0.3; dy <= 0.31; dy += 0.3) {
+      for (let dx = -0.3; dx <= 0.31; dx += 0.3) {
         if (dx === 0 && dy === 0) continue;
-        const s = evalOffset(cx + dx, cy + dy);
-        if (s > bestScore) { bestScore = s; bestX = cx + dx; bestY = cy + dy; }
+        const nx = cx + dx, ny = cy + dy;
+        const s = evalRimAlignment(gray, w, h, project, subset, radius, isDigit, nx, ny) - Math.hypot(nx, ny) * 0.25;
+        if (s > bestScore) { bestScore = s; bestX = nx; bestY = ny; }
+      }
+    }
+    return { dx: bestX, dy: bestY };
+  }
+
+  // Her soru satırını (4 şık birlikte) kendi basılı dairelerine oturtur; lens/kâğıt bombesini tamamen giderir
+  function refineRowOffset(gray, w, h, project, bubbles, radius, baseOff) {
+    let bestX = baseOff.dx, bestY = baseOff.dy;
+    let bestScore = evalRimAlignment(gray, w, h, project, bubbles, radius, false, bestX, bestY);
+    for (let dy = -1.2; dy <= 1.21; dy += 0.4) {
+      for (let dx = -1.2; dx <= 1.21; dx += 0.4) {
+        if (dx === 0 && dy === 0) continue;
+        const nx = baseOff.dx + dx, ny = baseOff.dy + dy;
+        const s = evalRimAlignment(gray, w, h, project, bubbles, radius, false, nx, ny) - Math.hypot(dx, dy) * 0.6;
+        if (s > bestScore) { bestScore = s; bestX = nx; bestY = ny; }
+      }
+    }
+    const cx = bestX, cy = bestY;
+    for (let dy = -0.2; dy <= 0.21; dy += 0.2) {
+      for (let dx = -0.2; dx <= 0.21; dx += 0.2) {
+        if (dx === 0 && dy === 0) continue;
+        const nx = cx + dx, ny = cy + dy;
+        const s = evalRimAlignment(gray, w, h, project, bubbles, radius, false, nx, ny) - Math.hypot(nx - baseOff.dx, ny - baseOff.dy) * 0.6;
+        if (s > bestScore) { bestScore = s; bestX = nx; bestY = ny; }
       }
     }
     return { dx: bestX, dy: bestY };
@@ -560,6 +591,11 @@ const Scanner = (() => {
     const offRight = refineBlockOffset(gray, w, h, project, rightBubbles, LAYOUT.Q_RADIUS, false);
     const offDigit = refineBlockOffset(gray, w, h, project, digitBubbles, LAYOUT.D_RADIUS, true);
 
+    // Satır bazlı ince hizalama (her soru satırı kendi 4 dairesine kilitlenir)
+    const rowOffsets = LAYOUT.questions.map((q, qi) =>
+      refineRowOffset(gray, w, h, project, q.bubbles, LAYOUT.Q_RADIUS, qi < 10 ? offLeft : offRight)
+    );
+
     // Kâğıdın genel beyazlık referansı (boş bölgelerden)
     const paperSamples = [];
     for (let gy = 30; gy <= 270; gy += 30) {
@@ -571,7 +607,7 @@ const Scanner = (() => {
     const globalRef = Math.max(60, percentile(paperSamples, 0.85));
 
     const qScores = LAYOUT.questions.map((q, qi) => {
-      const off = qi < 10 ? offLeft : offRight;
+      const off = rowOffsets[qi];
       return q.bubbles.map((b) => measureBubble(gray, w, h, project, b.x + off.dx, b.y + off.dy, LAYOUT.Q_RADIUS, globalRef, false));
     });
 
@@ -580,7 +616,7 @@ const Scanner = (() => {
     );
 
     const { answers, digits, number } = classifyFromScores(qScores, dScores);
-    const offsets = { left: offLeft, right: offRight, digit: offDigit };
+    const offsets = { left: offLeft, right: offRight, digit: offDigit, rows: rowOffsets };
 
     return { ok: true, answers, digits, number, qScores, dScores, offsets, project, corners, cands, width: w, height: h };
   }

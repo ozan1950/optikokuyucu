@@ -224,7 +224,7 @@
     LAYOUT.questions.forEach((q, i) => {
       const a = res.answers[i];
       const k = state.key[i];
-      const off = i < 10 ? offL : offR;
+      const off = res.offsets?.rows?.[i] || (i < 10 ? offL : offR);
       q.bubbles.forEach((b, bi) => {
         let color = null;
         if (k >= 0 && bi === k && a !== k) color = '#16a34a';
