@@ -82,7 +82,7 @@ button.chip.on b { color: rgba(255, 255, 255, .8); }
 /* Canlı kamera */
 .livebox { position: relative; overflow: hidden; margin-bottom: 14px; border-radius: 26px; background: #000; box-shadow: var(--shadow); }
 .livebox video { display: block; width: 100%; max-height: 72vh; object-fit: contain; }
-.livebox canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.livebox canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .vf { position: absolute; inset: 7% 9%; pointer-events: none; }
 .vf i { position: absolute; width: 34px; height: 34px; border: 4px solid rgba(255, 255, 255, .9); border-radius: 10px; transition: border-color .3s; }
 .vf i:nth-child(1) { left: 0; top: 0; border-right: 0; border-bottom: 0; }
@@ -249,13 +249,12 @@ label { display: block; font-size: 13px; font-weight: 700; letter-spacing: .2px;
 .rp-bar { display: grid; grid-template-columns: 18mm 1fr 12mm; align-items: center; gap: 3mm; margin: 1.5mm 0; font-size: 9.5pt; }
 .rp-bar div { height: 2.6mm; border-radius: 2mm; background: #e8e9fb; overflow: hidden; }
 .rp-bar i { display: block; height: 100%; background: linear-gradient(90deg, #f59e0b, #f43f5e); }
-@page report { size: A4; margin: 12mm; }
+@page { size: A4 portrait; margin: 0; }
+@page report { size: A4 portrait; margin: 12mm; }
 @media print {
-  @page { size: A4; margin: 0; }
+  html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
   body > *:not(#printArea) { display: none !important; }
-  body { background: #fff; padding: 0; }
-  #printArea { display: block; }
-  .quad { display: grid; grid-template-columns: 105mm 105mm; grid-template-rows: 148.5mm 148.5mm; width: 210mm; height: 297mm; }
-  .quad svg { width: 97mm; height: 137.2mm; margin: 5.65mm 4mm; display: block; }
-  .quad .cell { width: 105mm; height: 148.5mm; outline: .2mm dashed #bbb; outline-offset: -.1mm; }
+  #printArea { display: block !important; margin: 0; padding: 0; }
+  #printArea.sheet-print { width: 210mm; height: 296mm; overflow: hidden; page-break-after: avoid; break-after: avoid; }
+  #printArea.sheet-print .sheet-svg { width: 210mm; height: 296mm; display: block; }
 }

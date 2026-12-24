@@ -142,8 +142,11 @@
 
     <section id="tab-sheet" class="tab">
       <div class="card">
-        <button id="printBtn" class="primary">        Cevap kâğıdını yazdır (1 A4'te 4 adet)</button>
-                <p class="muted small">Tek A4 sayfaya 4 optik basılır; kesikli çizgilerden kes. Yazdırırken ölçeklendirme yapma (%100). Öğrenciler numarayı ve cevapları tamamen boyasın.</p>
+        <div class="row">
+          <button id="printBtn" class="primary">Yazdır / PDF (1 A4'te 4 adet)</button>
+          <button id="printSingleBtn">Tek A4 yazdır</button>
+        </div>
+        <p class="muted small">Tek A4 sayfaya 4 optik basılır; kesikli çizgilerden kes. Yazdırırken ölçeklendirme yapma (%100 / Gerçek boyut). Öğrenciler numarayı ve cevapları koyu şekilde boyasın.</p>
       </div>
       <div id="sheetPreview" class="sheet-preview"></div>
     </section>

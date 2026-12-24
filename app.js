@@ -212,24 +212,45 @@
   }
 
   function drawMarks(ctx, res) {
-    ctx.lineWidth = Math.max(2, res.width / 400);
-    const pxPerMm = Math.abs(res.project(1, 0)[0] - res.project(0, 0)[0]) || 6;
+    ctx.lineWidth = Math.max(2, res.width / 380);
+    const pxPerMm = Math.hypot(
+      res.project(1, 0)[0] - res.project(0, 0)[0],
+      res.project(1, 0)[1] - res.project(0, 0)[1]
+    ) || 6;
+    const offL = res.offsets?.left || { dx: 0, dy: 0 };
+    const offR = res.offsets?.right || { dx: 0, dy: 0 };
+    const offD = res.offsets?.digit || { dx: 0, dy: 0 };
+
     LAYOUT.questions.forEach((q, i) => {
       const a = res.answers[i];
       const k = state.key[i];
+      const off = i < 10 ? offL : offR;
       q.bubbles.forEach((b, bi) => {
         let color = null;
         if (k >= 0 && bi === k && a !== k) color = '#16a34a';
         if (a === bi) color = k < 0 ? '#2563eb' : a === k ? '#16a34a' : '#dc2626';
         if (a === -2) color = '#f59e0b';
         if (!color) return;
-        const [px, py] = res.project(b.x, b.y);
+        const [px, py] = res.project(b.x + off.dx, b.y + off.dy);
         ctx.strokeStyle = color;
         ctx.beginPath();
         ctx.arc(px, py, pxPerMm * LAYOUT.Q_RADIUS * 1.15, 0, Math.PI * 2);
         ctx.stroke();
       });
     });
+
+    if (res.digits) {
+      LAYOUT.digitCols.forEach((col, ci) => {
+        const d = res.digits[ci];
+        if (d < 0) return;
+        const b = col[d];
+        const [px, py] = res.project(b.x + offD.dx, b.y + offD.dy);
+        ctx.strokeStyle = '#3b82f6';
+        ctx.beginPath();
+        ctx.arc(px, py, pxPerMm * LAYOUT.D_RADIUS * 1.15, 0, Math.PI * 2);
+        ctx.stroke();
+      });
+    }
   }
 
   function drawQuad(ctx, res, color) {
@@ -279,6 +300,7 @@
     c.height = res.height;
     const ctx = c.getContext('2d');
     ctx.drawImage(img, 0, 0, res.width, res.height);
+    drawQuad(ctx, res, '#16a34a');
     drawMarks(ctx, res);
 
     $('detail').innerHTML = res.answers.map((a, i) => {
@@ -312,8 +334,8 @@
   });
 
   // Canlı kamera
-  const live = { stream: null, running: false, paused: false, candSig: null, candCount: 0, doneSig: null, doneNumber: null, lost: 0, session: 0, audio: null, wake: null, hist: [], torch: false };
-  const STABLE_FRAMES = 4;
+  const live = { stream: null, running: false, paused: false, candSig: null, candCount: 0, doneSig: null, doneNumber: null, lost: 0, foundFrames: 0, session: 0, audio: null, wake: null, hist: [], torch: false };
+  const STABLE_FRAMES = 3;
 
   function beep(ok) {
     try {
@@ -367,7 +389,7 @@
     const video = $('liveVideo');
     live.running = true;
     live.paused = false;
-    Object.assign(live, { candSig: null, candCount: 0, doneSig: null, doneNumber: null, lost: 0, scanned: 0, hist: [], torch: false });
+    Object.assign(live, { candSig: null, candCount: 0, doneSig: null, doneNumber: null, lost: 0, foundFrames: 0, scanned: 0, hist: [], torch: false });
     live.session++;
     $('livePanel').hidden = false;
     $('scanHome').hidden = true;
@@ -418,7 +440,7 @@
       live.candCount = 0;
       $('liveBox').className = 'livebox searching';
       live.lost++;
-      if (live.lost >= 3) live.hist = [];
+      if (live.lost >= 3) { live.hist = []; live.foundFrames = 0; }
       ctx.strokeStyle = '#f59e0b';
       ctx.lineWidth = Math.max(2, res.width / 300);
       (res.cands || []).forEach((c) => ctx.strokeRect(c.x - c.size / 2, c.y - c.size / 2, c.size, c.size));
@@ -433,9 +455,10 @@
       return;
     }
     live.lost = 0;
+    live.foundFrames++;
     $('liveBox').className = 'livebox found';
     live.hist.push(res);
-    if (live.hist.length > 8) live.hist.shift();
+    if (live.hist.length > 6) live.hist.shift();
     const recent = live.hist.slice(-STABLE_FRAMES);
     const c = consensus(recent);
     const sig = c.answers.join(',') + '|' + c.number;
@@ -444,26 +467,25 @@
 
     const done = sig === live.doneSig || (c.number && c.number === live.doneNumber);
     drawQuad(ctx, res, done ? '#16a34a' : '#f59e0b');
-    drawMarks(ctx, { ...res, answers: c.answers });
+    drawMarks(ctx, { ...res, answers: c.answers, digits: c.digits });
 
     if (done) return setStatus('✓ Okundu — sıradaki kâğıdı göster', 'ok');
-    if (live.candCount < STABLE_FRAMES) return setStatus(live.hist.length > 12 ? 'Net okunamıyor. Kamerayı sabit tut, ışığı artır ya da "Şimdi oku"ya bas.' : 'Okunuyor… sabit tut', '');
-    accept({ ...res, answers: c.answers, number: c.number }, sig);
+    if (live.candCount < STABLE_FRAMES) return setStatus(live.foundFrames > 12 ? 'Net okunamıyor. Kamerayı sabit tut, ışığı artır ya da "Şimdi oku"ya bas.' : 'Okunuyor… sabit tut', '');
+    accept({ ...res, answers: c.answers, digits: c.digits, number: c.number }, sig);
   }
 
-  // Son karelerdeki cevapların oylamasıyla tek bir kararlı sonuç çıkarır; tek karedeki gürültü okumayı bozmaz
+  // Son karelerdeki ham koyuluk puanlarının ortalamasını alarak kamera gürültüsünü temizler ve kararlı sonuç çıkarır
   function consensus(frames) {
-    const vote = (vals) => {
-      const m = new Map();
-      vals.forEach((v) => m.set(v, (m.get(v) || 0) + 1));
-      return [...m].sort((a, b) => b[1] - a[1])[0];
-    };
-    const answers = LAYOUT.questions.map((_, i) => vote(frames.map((f) => f.answers[i]))[0]);
-    const nums = frames.map((f) => f.number).filter(Boolean);
-    const [topNum, topCount] = nums.length ? vote(nums) : ['', 0];
-    const number = topCount >= Math.min(2, frames.length) ? topNum : '';
-    const agree = frames.filter((f) => f.answers.filter((a, i) => a !== answers[i]).length <= 1 && (!f.number || f.number === number)).length;
-    return { answers, number, agree };
+    const n = frames.length;
+    const avgQ = LAYOUT.questions.map((q, qi) =>
+      q.bubbles.map((_, bi) => frames.reduce((s, f) => s + f.qScores[qi][bi], 0) / n)
+    );
+    const avgD = LAYOUT.digitCols.map((col, ci) =>
+      col.map((_, di) => frames.reduce((s, f) => s + f.dScores[ci][di], 0) / n)
+    );
+    const { answers, digits, number } = Scanner.classifyFromScores(avgQ, avgD);
+    const agree = frames.filter((f) => f.answers.filter((a, i) => a !== answers[i]).length <= 1 && (!f.number || !number || f.number === number)).length;
+    return { answers, digits, number, agree };
   }
 
   $('snapBtn').addEventListener('click', () => {
@@ -850,6 +872,7 @@
   $('pdfBtn').addEventListener('click', () => {
     const list = filteredResults();
     if (!list.length) return alert('Rapor için sonuç yok.');
+    $('printArea').className = '';
     $('printArea').innerHTML = reportHtml(groupResults(list));
     window.print();
   });
@@ -1006,10 +1029,15 @@
   });
 
   // Kâğıt
-  const sheetSvg = () => renderSheetSVG('CEVAP KAĞIDI');
-  $('sheetPreview').innerHTML = sheetSvg();
+  $('sheetPreview').innerHTML = renderQuadSheetSVG('CEVAP KAĞIDI');
   $('printBtn').addEventListener('click', () => {
-    $('printArea').innerHTML = `<div class="quad">${`<div class="cell">${sheetSvg()}</div>`.repeat(4)}</div>`;
+    $('printArea').className = 'sheet-print';
+    $('printArea').innerHTML = renderQuadSheetSVG('CEVAP KAĞIDI');
+    window.print();
+  });
+  $('printSingleBtn').addEventListener('click', () => {
+    $('printArea').className = 'sheet-print';
+    $('printArea').innerHTML = renderSheetSVG('CEVAP KAĞIDI');
     window.print();
   });
 

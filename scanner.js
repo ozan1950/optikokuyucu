@@ -1,11 +1,15 @@
-// Fotoğraftan cevap kağıdını okur: köşe işaretlerini bulur, perspektifi düzeltir, daireleri ölçer.
+// Fotoğraftan veya canlı kameradan cevap kağıdını okur:
+// 1. Köşe işaretlerini (quiet-zone kontrastı + perspektif ölçeği ile) bulur ve tam çözünürlükte alt-piksel hassasiyetle iyileştirir.
+// 2. Homografi + blok bazlı çember hizalama ile kâğıt eğriliği ve lens bozulmasını düzeltir.
+// 3. Satır/sütun bazlı adaptif koyuluk ölçümü ile hafif kurşun kalem ve gölgeli çekimleri dahi doğru sınıflandırır.
 const Scanner = (() => {
-  const MAX_SIDE = 1400;
+  const MAX_SIDE = 1600;
   let workCanvas = null;
-  const MARK_MIN = 0.18; // boş sayılmayan minimum koyuluk
-  const MULTI_RATIO = 0.6; // ikinci daire en iyinin bu oranını geçerse "çoklu işaret"
 
   function toGray(src, maxSide) {
+    if (src && src.gray && src.width && src.height) {
+      return { gray: src.gray, w: src.width, h: src.height };
+    }
     const sw = src.videoWidth || src.naturalWidth || src.width;
     const sh = src.videoHeight || src.naturalHeight || src.height;
     const scale = Math.min(1, maxSide / Math.max(sw, sh));
@@ -20,43 +24,100 @@ const Scanner = (() => {
     const data = ctx.getImageData(0, 0, w, h).data;
     const gray = new Uint8Array(w * h);
     for (let i = 0, p = 0; i < gray.length; i++, p += 4) {
-      gray[i] = (data[p] * 299 + data[p + 1] * 587 + data[p + 2] * 114) / 1000;
+      gray[i] = (data[p] * 77 + data[p + 1] * 150 + data[p + 2] * 29) >> 8;
     }
     return { gray, w, h };
   }
 
-  function adaptiveThreshold(gray, w, h, k) {
+  function downscaleGray(gray, w, h, ds) {
+    if (ds <= 1) return { gray, w, h };
+    const dw = Math.floor(w / ds);
+    const dh = Math.floor(h / ds);
+    const out = new Uint8Array(dw * dh);
+    const area = ds * ds;
+    for (let y = 0; y < dh; y++) {
+      const sy = y * ds;
+      for (let x = 0; x < dw; x++) {
+        const sx = x * ds;
+        let sum = 0;
+        for (let dy = 0; dy < ds; dy++) {
+          const row = (sy + dy) * w + sx;
+          for (let dx = 0; dx < ds; dx++) sum += gray[row + dx];
+        }
+        out[y * dw + x] = sum / area;
+      }
+    }
+    return { gray: out, w: dw, h: dh };
+  }
+
+  function sampleGray(gray, w, h, x, y) {
+    if (x < 0 || y < 0 || x >= w - 1 || y >= h - 1) {
+      const ix = Math.max(0, Math.min(w - 1, Math.round(x)));
+      const iy = Math.max(0, Math.min(h - 1, Math.round(y)));
+      return gray[iy * w + ix];
+    }
+    const x0 = x | 0;
+    const y0 = y | 0;
+    const fx = x - x0;
+    const fy = y - y0;
+    const idx = y0 * w + x0;
+    const top = gray[idx] * (1 - fx) + gray[idx + 1] * fx;
+    const bot = gray[idx + w] * (1 - fx) + gray[idx + w + 1] * fx;
+    return top * (1 - fy) + bot * fy;
+  }
+
+  function percentile(values, p) {
+    if (!values.length) return 0;
+    const s = [...values].sort((a, b) => a - b);
+    return s[Math.min(s.length - 1, Math.max(0, Math.floor(p * (s.length - 1))))];
+  }
+
+  function buildIntegral(gray, w, h) {
     const integral = new Float64Array((w + 1) * (h + 1));
     for (let y = 0; y < h; y++) {
       let row = 0;
+      const gRow = y * w;
+      const iPrev = y * (w + 1);
+      const iCurr = (y + 1) * (w + 1);
       for (let x = 0; x < w; x++) {
-        row += gray[y * w + x];
-        integral[(y + 1) * (w + 1) + x + 1] = integral[y * (w + 1) + x + 1] + row;
+        row += gray[gRow + x];
+        integral[iCurr + x + 1] = integral[iPrev + x + 1] + row;
       }
     }
-    const half = Math.max(20, Math.round(w / 12));
+    return integral;
+  }
+
+  function adaptiveThreshold(gray, integral, w, h, k) {
+    const half = Math.max(10, Math.round(w / 24));
     const dark = new Uint8Array(w * h);
+    const stride = w + 1;
     for (let y = 0; y < h; y++) {
       const y0 = Math.max(0, y - half);
       const y1 = Math.min(h, y + half + 1);
+      const r0 = y0 * stride;
+      const r1 = y1 * stride;
+      const gRow = y * w;
       for (let x = 0; x < w; x++) {
         const x0 = Math.max(0, x - half);
         const x1 = Math.min(w, x + half + 1);
-        const sum =
-          integral[y1 * (w + 1) + x1] - integral[y0 * (w + 1) + x1] - integral[y1 * (w + 1) + x0] + integral[y0 * (w + 1) + x0];
+        const sum = integral[r1 + x1] - integral[r0 + x1] - integral[r1 + x0] + integral[r0 + x0];
         const mean = sum / ((x1 - x0) * (y1 - y0));
-        if (gray[y * w + x] < mean * k) dark[y * w + x] = 1;
+        const v = gray[gRow + x];
+        if (v < mean * k && v < 195) dark[gRow + x] = 1;
       }
     }
     return dark;
   }
 
-  function findMarkerCandidates(dark, w, h) {
+  function findMarkerCandidates(gray, dark, w, h) {
     const seen = new Uint8Array(w * h);
     const stack = new Int32Array(w * h);
     const found = [];
-    const minSize = w * 0.008;
-    const maxSize = w * 0.12;
+    const minSide = Math.max(5, w * 0.01);
+    const maxSide = w * 0.16;
+    const minArea = Math.max(20, minSide * minSide * 0.7);
+    const maxArea = maxSide * maxSide * 1.3;
+
     for (let start = 0; start < dark.length; start++) {
       if (!dark[start] || seen[start]) continue;
       let sp = 0;
@@ -79,13 +140,50 @@ const Scanner = (() => {
         if (y > 0 && dark[p - w] && !seen[p - w]) { seen[p - w] = 1; stack[sp++] = p - w; }
         if (y < h - 1 && dark[p + w] && !seen[p + w]) { seen[p + w] = 1; stack[sp++] = p + w; }
       }
+      if (area < minArea || area > maxArea) continue;
       const bw = maxX - minX + 1;
       const bh = maxY - minY + 1;
-      if (bw < minSize || bh < minSize || bw > maxSize || bh > maxSize) continue;
+      if (bw < minSide || bh < minSide || bw > maxSide || bh > maxSide) continue;
       const aspect = bw / bh;
-      if (aspect < 0.6 || aspect > 1.6) continue;
-      if (area / (bw * bh) < 0.55) continue; // döndürülmüş kare, sınırlayıcı kutunun daha azını doldurur
-      found.push({ x: sx / area, y: sy / area, size: Math.max(bw, bh) });
+      if (aspect < 0.5 || aspect > 2.0) continue;
+      const solidity = area / (bw * bh);
+      if (solidity < 0.45) continue;
+
+      const cx = sx / area;
+      const cy = sy / area;
+      const size = Math.sqrt(area);
+
+      // Gerçek köşe karesi içi koyu, çevresi beyaz kâğıtla çevrilidir (gölge/arka plan elenir)
+      const rIn = size * 0.2;
+      const innerDark = (
+        sampleGray(gray, w, h, cx, cy) +
+        sampleGray(gray, w, h, cx - rIn, cy) +
+        sampleGray(gray, w, h, cx + rIn, cy) +
+        sampleGray(gray, w, h, cx, cy - rIn) +
+        sampleGray(gray, w, h, cx, cy + rIn)
+      ) / 5;
+
+      const rOut = Math.max(bw, bh) * 0.68 + 2;
+      const outerVals = [];
+      for (let a = 0; a < 16; a++) {
+        const ang = (a / 16) * Math.PI * 2;
+        const ox = cx + Math.cos(ang) * rOut;
+        const oy = cy + Math.sin(ang) * rOut;
+        if (ox >= 0 && oy >= 0 && ox < w && oy < h) outerVals.push(sampleGray(gray, w, h, ox, oy));
+      }
+      if (outerVals.length < 6) continue;
+      const outerBright = percentile(outerVals, 0.7);
+      const contrast = outerBright - innerDark;
+      if (contrast < 28 || innerDark > outerBright * 0.76) continue;
+
+      found.push({
+        x: cx,
+        y: cy,
+        size,
+        contrast,
+        solidity,
+        quality: contrast * Math.min(1, solidity / 0.7),
+      });
     }
     return found;
   }
@@ -99,56 +197,169 @@ const Scanner = (() => {
     return Math.abs(area) / 2;
   }
 
-  // Adayların arasından kâğıdın dört köşe karesini seçer ve sol-üst, sağ-üst, sağ-alt, sol-alt sırasına dizer.
+  function isConvex(q) {
+    let sign = 0;
+    for (let i = 0; i < 4; i++) {
+      const a = q[i], b = q[(i + 1) % 4], c = q[(i + 2) % 4];
+      const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+      if (Math.abs(cross) < 1e-3) return false;
+      const s = cross > 0 ? 1 : -1;
+      if (!sign) sign = s;
+      else if (s !== sign) return false;
+    }
+    return true;
+  }
+
+  const dist = (p, r) => Math.hypot(p.x - r.x, p.y - r.y);
+
+  // Dörtlüyü sol-üst, sağ-üst, sağ-alt, sol-alt sırasına dizer ve geometrik kalite puanı döner.
+  function scoreQuad(q, area, frameArea) {
+    let bestRes = null;
+    // 4 yönün tamamını dene: en-boy oranı yatay yönleri eler, perspektif düzeltmeli 16mm/12mm oranı üst-alt yönü kesinleştirir
+    for (let start = 0; start < 4; start++) {
+      const ordered = [0, 1, 2, 3].map((i) => q[(start + i) % 4]);
+      const top = dist(ordered[0], ordered[1]);
+      const right = dist(ordered[1], ordered[2]);
+      const bot = dist(ordered[2], ordered[3]);
+      const left = dist(ordered[3], ordered[0]);
+      if (Math.min(top, right, bot, left) < 20) continue;
+
+      const wTrap = Math.max(top, bot) / Math.min(top, bot);
+      const hTrap = Math.max(left, right) / Math.min(left, right);
+      if (wTrap > 1.75 || hTrap > 1.75) continue;
+
+      const wAvg = (top + bot) / 2;
+      const hAvg = (left + right) / 2;
+      const ratio = wAvg / hAvg; // gerçekte 180/267 = 0.674
+      if (ratio < 0.40 || ratio > 1.05) continue;
+
+      // Perspektifte üst kenardaki yerel ölçek top/180, alt kenardaki bot/180'dir; yan eğim için left/right ile düzeltilir
+      const sTop = top / 180;
+      const sBot = bot / 180;
+      const sLeft = left / 267;
+      const sRight = right / 267;
+      const sHAvg = (sLeft + sRight) / 2;
+      const localScale = [
+        sTop * (sLeft / sHAvg),
+        sTop * (sRight / sHAvg),
+        sBot * (sRight / sHAvg),
+        sBot * (sLeft / sHAvg),
+      ];
+
+      let sizeErr = 0;
+      let minR = 99, maxR = 0;
+      let sizesOk = true;
+      for (let i = 0; i < 4; i++) {
+        const r = ordered[i].size / (LAYOUT.MARKER_SIZES[i] * localScale[i]);
+        if (r < 0.62 || r > 1.55) { sizesOk = false; break; }
+        if (r < minR) minR = r;
+        if (r > maxR) maxR = r;
+        sizeErr += Math.abs(r - 1);
+      }
+      if (!sizesOk || maxR / minR > 1.38) continue;
+
+      // Sol-üst karenin (16mm) diğer 3 kareye (12mm) göre perspektif-düzeltilmiş büyüklük avantajı
+      const normSizes = ordered.map((p, i) => p.size / localScale[i]);
+      const otherAvg = (normSizes[1] + normSizes[2] + normSizes[3]) / 3;
+      const bigRatio = otherAvg > 0 ? normSizes[0] / otherAvg : 1; // gerçekte 16/12 = 1.333
+      if (bigRatio < 1.06) continue;
+
+      const aspectErr = Math.abs(ratio - 0.674) / 0.674;
+      const bigErr = Math.abs(bigRatio - 1.333) / 1.333;
+      const avgContrast = ordered.reduce((s, p) => s + p.contrast, 0) / 4;
+      const score = (Math.pow(avgContrast, 0.5) * Math.pow(area / frameArea, 0.85)) / (1 + aspectErr * 2.2 + (sizeErr / 4) * 3.0 + bigErr * 2.5);
+      if (!bestRes || score > bestRes.score) bestRes = { ordered, score };
+    }
+    return bestRes;
+  }
+
   function pickCorners(cands, w, h) {
-    const pool = [...cands].sort((a, b) => b.size - a.size).slice(0, 10);
+    if (cands.length < 4) return null;
+    // Hem en büyük hem en yüksek kontrastlı adayları havuza al (gölgede kalan köşe kareleri ve kalabalık arka planlar için)
+    const bySize = [...cands].sort((a, b) => b.size - a.size).slice(0, 16);
+    const byQual = [...cands].sort((a, b) => b.quality - a.quality).slice(0, 16);
+    const seen = new Set();
+    const pool = [];
+    for (const c of [...bySize, ...byQual]) {
+      if (!seen.has(c)) { seen.add(c); pool.push(c); }
+    }
+    const frameArea = w * h;
+    const minArea = frameArea * 0.035;
     let best = null;
-    let bestArea = 0;
-    for (let a = 0; a < pool.length; a++)
-      for (let b = a + 1; b < pool.length; b++)
-        for (let c = b + 1; c < pool.length; c++)
+    let bestScore = 0;
+
+    for (let a = 0; a < pool.length; a++) {
+      const sa = pool[a].size;
+      for (let b = a + 1; b < pool.length; b++) {
+        const sb = pool[b].size;
+        const min2 = Math.min(sa, sb), max2 = Math.max(sa, sb);
+        if (max2 / min2 > 2.3) continue;
+        for (let c = b + 1; c < pool.length; c++) {
+          const sc = pool[c].size;
+          const min3 = Math.min(min2, sc), max3 = Math.max(max2, sc);
+          if (max3 / min3 > 2.3) continue;
           for (let d = c + 1; d < pool.length; d++) {
+            const sd = pool[d].size;
+            const min4 = Math.min(min3, sd), max4 = Math.max(max3, sd);
+            if (max4 / min4 > 2.3) continue;
+
             const q = [pool[a], pool[b], pool[c], pool[d]];
-            const sizes = q.map((p) => p.size);
-            if (Math.max(...sizes) / Math.min(...sizes) > 2) continue;
             const cx = (q[0].x + q[1].x + q[2].x + q[3].x) / 4;
             const cy = (q[0].y + q[1].y + q[2].y + q[3].y) / 4;
             q.sort((p1, p2) => Math.atan2(p1.y - cy, p1.x - cx) - Math.atan2(p2.y - cy, p2.x - cx));
+            if (!isConvex(q)) continue;
             const area = quadArea(q);
-            if (area < w * h * 0.06 || area <= bestArea) continue;
-            const ordered = orient(q);
-            if (!ordered) continue;
-            bestArea = area;
-            best = ordered;
+            if (area < minArea) continue;
+
+            const res = scoreQuad(q, area, frameArea);
+            if (res && res.score > bestScore) {
+              bestScore = res.score;
+              best = res.ordered;
+            }
           }
+        }
+      }
+    }
     return best;
   }
 
-  // Dörtlüyü sol-üst, sağ-üst, sağ-alt, sol-alt sırasına dizer; geçersizse null döner.
-  function orient(q) {
-    // Büyük kare sol-üst köşedir; kâğıt döndürülmüş olsa bile yön buradan bulunur.
-    const bySize = [...q].sort((p1, p2) => p2.size - p1.size);
-    let start;
-    if (bySize[0].size >= bySize[1].size * 1.12) {
-      start = q.indexOf(bySize[0]);
-    } else {
-      start = q.reduce((m, p, i) => (p.x + p.y < q[m].x + q[m].y ? i : m), 0);
+  // Küçültülmüş görüntüde bulunan köşeyi tam çözünürlükte alt-piksel hassasiyetle merkezler
+  function refineCorner(gray, w, h, cx, cy, size) {
+    const r = Math.max(6, Math.round(size * 0.72));
+    const x0 = Math.max(0, Math.round(cx - r));
+    const x1 = Math.min(w - 1, Math.round(cx + r));
+    const y0 = Math.max(0, Math.round(cy - r));
+    const y1 = Math.min(h - 1, Math.round(cy + r));
+
+    const outer = [];
+    const rOut = size * 0.9 + 3;
+    for (let a = 0; a < 16; a++) {
+      const ang = (a / 16) * Math.PI * 2;
+      const ox = cx + Math.cos(ang) * rOut;
+      const oy = cy + Math.sin(ang) * rOut;
+      if (ox >= 0 && oy >= 0 && ox < w && oy < h) outer.push(sampleGray(gray, w, h, ox, oy));
     }
-    const ordered = [0, 1, 2, 3].map((i) => q[(start + i) % 4]);
+    const bright = outer.length ? percentile(outer, 0.7) : 220;
+    const dark = sampleGray(gray, w, h, cx, cy);
+    const thresh = dark + (bright - dark) * 0.48;
 
-    const dist = (p, r) => Math.hypot(p.x - r.x, p.y - r.y);
-    const width = (dist(ordered[0], ordered[1]) + dist(ordered[3], ordered[2])) / 2;
-    const height = (dist(ordered[0], ordered[3]) + dist(ordered[1], ordered[2])) / 2;
-    const ratio = width / height; // gerçekte 180/267 = 0.67
-    if (ratio < 0.4 || ratio > 1.1) return null;
-
-    // Köşe karelerinin boyutu, kâğıt ölçeğine göre beklenen boyuta yakın olmalı (gölge, parmak vb. elenir)
-    const pxPerMm = (width / 180 + height / 267) / 2;
-    const sizesOk = ordered.every((p, i) => {
-      const r = p.size / (LAYOUT.MARKER_SIZES[i] * pxPerMm);
-      return r > 0.7 && r < 1.7;
-    });
-    return sizesOk ? ordered : null;
+    let sw = 0, sx = 0, sy = 0;
+    for (let y = y0; y <= y1; y++) {
+      const row = y * w;
+      for (let x = x0; x <= x1; x++) {
+        const diff = thresh - gray[row + x];
+        if (diff > 0) {
+          sw += diff;
+          sx += x * diff;
+          sy += y * diff;
+        }
+      }
+    }
+    if (sw <= 0) return { x: cx, y: cy, size };
+    const nx = sx / sw;
+    const ny = sy / sw;
+    if (Math.hypot(nx - cx, ny - cy) > size * 0.45) return { x: cx, y: cy, size };
+    return { x: nx, y: ny, size };
   }
 
   function solveHomography(src, dst) {
@@ -176,87 +387,203 @@ const Scanner = (() => {
     };
   }
 
-  function bubbleMean(gray, w, h, project, b, radius) {
-    let sum = 0, n = 0;
-    const step = 0.45;
-    for (let dy = -radius; dy <= radius; dy += step) {
-      for (let dx = -radius; dx <= radius; dx += step) {
-        if (dx * dx + dy * dy > radius * radius) continue;
-        const [px, py] = project(b.x + dx, b.y + dy);
-        const ix = Math.round(px), iy = Math.round(py);
-        if (ix < 0 || iy < 0 || ix >= w || iy >= h) continue;
-        sum += gray[iy * w + ix];
+  // Kâğıt eğriliği veya lens bozulmasından doğan 1-2 mm kaymaları basılı daire kenarlarına hizalayarak giderir
+  const RIM_ANGLES_Q = Array.from({ length: 8 }, (_, i) => (i / 8) * Math.PI * 2);
+  const RIM_ANGLES_D = [0, 0.65, 2.49, Math.PI, 3.79, 5.63]; // üst-alt komşu rakamlara çarpmayan açılar
+
+  function refineBlockOffset(gray, w, h, project, bubbles, radius, isDigit) {
+    const angles = isDigit ? RIM_ANGLES_D : RIM_ANGLES_Q;
+    const step = Math.max(1, Math.floor(bubbles.length / 20));
+    const subset = [];
+    for (let i = 0; i < bubbles.length; i += step) subset.push(bubbles[i]);
+
+    const rOuter = radius + (isDigit ? 1.15 : 1.3);
+    const evalOffset = (dx, dy) => {
+      let rimSum = 0, outSum = 0, n = 0;
+      for (let i = 0; i < subset.length; i++) {
+        const bx = subset[i].x + dx;
+        const by = subset[i].y + dy;
+        for (let a = 0; a < angles.length; a++) {
+          const ca = Math.cos(angles[a]);
+          const sa = Math.sin(angles[a]);
+          const [rx, ry] = project(bx + ca * radius, by + sa * radius);
+          const [ox, oy] = project(bx + ca * rOuter, by + sa * rOuter);
+          rimSum += sampleGray(gray, w, h, rx, ry);
+          outSum += sampleGray(gray, w, h, ox, oy);
+          n++;
+        }
+      }
+      return n ? (outSum - rimSum) / n : -1e9;
+    };
+
+    let bestX = 0, bestY = 0, bestScore = evalOffset(0, 0);
+    for (let dy = -1.6; dy <= 1.61; dy += 0.8) {
+      for (let dx = -1.6; dx <= 1.61; dx += 0.8) {
+        if (dx === 0 && dy === 0) continue;
+        const s = evalOffset(dx, dy);
+        if (s > bestScore) { bestScore = s; bestX = dx; bestY = dy; }
+      }
+    }
+    const cx = bestX, cy = bestY;
+    for (let dy = -0.35; dy <= 0.36; dy += 0.35) {
+      for (let dx = -0.35; dx <= 0.36; dx += 0.35) {
+        if (dx === 0 && dy === 0) continue;
+        const s = evalOffset(cx + dx, cy + dy);
+        if (s > bestScore) { bestScore = s; bestX = cx + dx; bestY = cy + dy; }
+      }
+    }
+    return { dx: bestX, dy: bestY };
+  }
+
+  const RING_ANGLES_Q = Array.from({ length: 16 }, (_, i) => (i / 16) * Math.PI * 2);
+  const RING_ANGLES_D = [0, 0.52, 0.87, 2.27, 2.62, Math.PI, 3.66, 4.01, 5.41, 5.76];
+
+  function measureBubble(gray, w, h, project, bx, by, radius, globalRef, isDigit) {
+    const ringAngles = isDigit ? RING_ANGLES_D : RING_ANGLES_Q;
+    const rRing = radius + (isDigit ? 1.15 : 1.3);
+    const ringVals = [];
+    for (let i = 0; i < ringAngles.length; i++) {
+      const ang = ringAngles[i];
+      const [px, py] = project(bx + Math.cos(ang) * rRing, by + Math.sin(ang) * rRing);
+      if (px >= 0 && py >= 0 && px < w && py < h) ringVals.push(sampleGray(gray, w, h, px, py));
+    }
+    const ringRef = ringVals.length >= 4 ? percentile(ringVals, 0.75) : globalRef;
+    const ref = Math.max(ringRef, globalRef * 0.55, 40);
+
+    const innerR = radius * 0.65;
+    const step = radius * 0.22;
+    const darkThresh = ref * 0.78;
+    let sum = 0, darkCount = 0, n = 0;
+    for (let dy = -innerR; dy <= innerR + 0.01; dy += step) {
+      for (let dx = -innerR; dx <= innerR + 0.01; dx += step) {
+        if (dx * dx + dy * dy > innerR * innerR) continue;
+        const [px, py] = project(bx + dx, by + dy);
+        if (px < 0 || py < 0 || px >= w || py >= h) continue;
+        const v = sampleGray(gray, w, h, px, py);
+        sum += v;
+        if (v < darkThresh) darkCount++;
         n++;
       }
     }
-    return n ? sum / n : 255;
+    if (!n) return 0;
+    const meanDark = Math.max(0, 1 - (sum / n) / ref);
+    const darkFrac = darkCount / n;
+    return 0.65 * meanDark + 0.35 * darkFrac;
   }
 
-  function percentile(values, p) {
-    const s = [...values].sort((a, b) => a - b);
-    return s[Math.min(s.length - 1, Math.floor(p * s.length))];
-  }
-
-  // Dönen cevap: -1 boş, -2 birden fazla işaret, 0..3 seçenek
-  function classify(darkness) {
+  function classifyRow(excess, minMark) {
     let best = 0;
-    darkness.forEach((d, i) => { if (d > darkness[best]) best = i; });
-    if (darkness[best] < MARK_MIN) return -1;
-    const others = darkness.filter((_, i) => i !== best);
-    if (others.some((d) => d >= Math.max(MARK_MIN, darkness[best] * MULTI_RATIO))) return -2;
+    let second = -1;
+    for (let i = 1; i < excess.length; i++) {
+      if (excess[i] > excess[best]) { second = best; best = i; }
+      else if (second < 0 || excess[i] > excess[second]) { second = i; }
+    }
+    if (excess[best] < minMark) return -1;
+    if (second >= 0 && excess[second] >= minMark && excess[second] >= excess[best] * 0.60) return -2;
     return best;
   }
 
-  // Dairenin çevresindeki kâğıt parlaklığı; gölge ve ışık farkını yok sayar
-  function ringMedian(gray, w, h, project, b, r) {
-    const vals = [];
-    for (const rr of [r + 0.9, r + 1.4]) {
-      for (let a = 0; a < 16; a++) {
-        const ang = (a / 16) * Math.PI * 2;
-        const [px, py] = project(b.x + Math.cos(ang) * rr, b.y + Math.sin(ang) * rr);
-        const ix = Math.round(px), iy = Math.round(py);
-        if (ix >= 0 && iy >= 0 && ix < w && iy < h) vals.push(gray[iy * w + ix]);
-      }
-    }
-    if (vals.length < 8) return null;
-    vals.sort((p, q) => p - q);
-    return vals[Math.floor(vals.length * 0.6)];
+  function classifyFromScores(qScores, dScores) {
+    // 1) Sorular: 80 dairenin en az %70'i boştur; bu kâğıttaki boş daire gürültüsünü buradan öğreniriz.
+    const flatQ = qScores.flat().sort((a, b) => a - b);
+    const emptyPool = flatQ.slice(0, Math.max(10, Math.floor(flatQ.length * 0.70)));
+    const emptyMed = percentile(emptyPool, 0.5);
+    const emptyMad = Math.max(0.014, Math.min(0.055, percentile(emptyPool.map((v) => Math.abs(v - emptyMed)), 0.5)));
+
+    const rowExcesses = qScores.map((scores) => {
+      const sorted = [...scores].sort((a, b) => a - b);
+      const rowBase = Math.min((sorted[0] + sorted[1]) / 2, emptyMed + 0.06);
+      return scores.map((v) => Math.max(0, v - rowBase));
+    });
+
+    const baseMin = Math.max(0.105, emptyMad * 3.8);
+    const peaks = rowExcesses.map((ex) => Math.max(...ex)).filter((v) => v >= baseMin);
+    const filledMed = peaks.length >= 3 ? percentile(peaks, 0.5) : 0;
+    const minMark = filledMed > 0.25 ? Math.max(baseMin, Math.min(0.175, filledMed * 0.28)) : baseMin;
+
+    const answers = rowExcesses.map((ex) => classifyRow(ex, minMark));
+
+    // 2) Öğrenci numarası: her sütunda 10 rakamdan 9'u boştur; sütun ortancası boş daire tabanıdır.
+    const colExcesses = dScores.map((col) => {
+      const colBase = percentile(col, 0.5);
+      return col.map((v) => Math.max(0, v - colBase));
+    });
+    const flatD = colExcesses.flat().sort((a, b) => a - b);
+    const dEmpty = flatD.slice(0, Math.max(10, Math.floor(flatD.length * 0.80)));
+    const dNoise = Math.max(0.015, Math.min(0.055, percentile(dEmpty, 0.85)));
+    const dBaseMin = Math.max(0.105, dNoise * 2.6);
+    const dPeaks = colExcesses.map((ex) => Math.max(...ex)).filter((v) => v >= dBaseMin);
+    const dFilledMed = dPeaks.length >= 2 ? percentile(dPeaks, 0.5) : 0;
+    const dMinMark = dFilledMed > 0.25 ? Math.max(dBaseMin, Math.min(0.175, dFilledMed * 0.28)) : dBaseMin;
+
+    const digits = colExcesses.map((ex) => classifyRow(ex, dMinMark));
+    const number = digits.every((d) => d >= 0) ? digits.join('') : '';
+
+    return { answers, digits, number };
   }
 
   function scan(src, opts = {}) {
     const { gray, w, h } = toGray(src, opts.maxSide || MAX_SIDE);
-    let corners = null;
-    let cands = [];
-    for (const k of [0.7, 0.85]) {
-      cands = findMarkerCandidates(adaptiveThreshold(gray, w, h, k), w, h);
-      corners = pickCorners(cands, w, h);
-      if (corners) break;
+    const ds = Math.max(w, h) > 900 ? 2 : 1;
+    const small = downscaleGray(gray, w, h, ds);
+    const integral = buildIntegral(small.gray, small.w, small.h);
+
+    let cornersSmall = null;
+    let candsSmall = [];
+    for (const k of [0.74, 0.84, 0.64]) {
+      const dark = adaptiveThreshold(small.gray, integral, small.w, small.h, k);
+      candsSmall = findMarkerCandidates(small.gray, dark, small.w, small.h);
+      cornersSmall = pickCorners(candsSmall, small.w, small.h);
+      if (cornersSmall) break;
     }
-    if (!corners) {
-      return { ok: false, width: w, height: h, cands, error: 'Köşelerdeki 4 siyah kare bulunamadı. Kâğıdın tamamı, dik ve iyi ışıkta görünsün.' };
+
+    const cands = candsSmall.map((c) => ({ x: c.x * ds, y: c.y * ds, size: c.size * ds }));
+    if (!cornersSmall) {
+      return {
+        ok: false,
+        width: w,
+        height: h,
+        cands,
+        error: 'Köşelerdeki 4 siyah kare bulunamadı. Kâğıdın tamamı, dik ve iyi ışıkta görünsün.',
+      };
     }
+
+    const corners = cornersSmall.map((c) => refineCorner(gray, w, h, c.x * ds, c.y * ds, c.size * ds));
     const project = solveHomography(LAYOUT.MARKERS, corners.map((c) => [c.x, c.y]));
 
-    const globalRef = percentile(
-      LAYOUT.questions.flatMap((q) => q.bubbles.map((b) => bubbleMean(gray, w, h, project, b, LAYOUT.Q_RADIUS * 0.65))),
-      0.8
-    );
-    const darknessOf = (b, r) => {
-      const ring = ringMedian(gray, w, h, project, b, r);
-      const ref = ring ? Math.max(ring, globalRef * 0.6) : globalRef;
-      return Math.max(0, 1 - bubbleMean(gray, w, h, project, b, r * 0.65) / ref);
-    };
+    // Blok bazlı ince hizalama (kâğıt eğriliği ve lens bozulmasını düzeltir)
+    const leftBubbles = LAYOUT.questions.slice(0, 10).flatMap((q) => q.bubbles);
+    const rightBubbles = LAYOUT.questions.slice(10).flatMap((q) => q.bubbles);
+    const digitBubbles = LAYOUT.digitCols.flat();
 
-    const answers = LAYOUT.questions.map((q) => classify(q.bubbles.map((b) => darknessOf(b, LAYOUT.Q_RADIUS))));
-    const digits = LAYOUT.digitCols.map((col) => {
-      const d = col.map((b) => darknessOf(b, LAYOUT.D_RADIUS));
-      const base = percentile(d, 0.5); // sütunda tek daire boyalı; ortanca boş dairenin (rakam izi dahil) koyuluğudur
-      return classify(d.map((v) => Math.max(0, v - base)));
+    const offLeft = refineBlockOffset(gray, w, h, project, leftBubbles, LAYOUT.Q_RADIUS, false);
+    const offRight = refineBlockOffset(gray, w, h, project, rightBubbles, LAYOUT.Q_RADIUS, false);
+    const offDigit = refineBlockOffset(gray, w, h, project, digitBubbles, LAYOUT.D_RADIUS, true);
+
+    // Kâğıdın genel beyazlık referansı (boş bölgelerden)
+    const paperSamples = [];
+    for (let gy = 30; gy <= 270; gy += 30) {
+      for (let gx = 30; gx <= 180; gx += 30) {
+        const [px, py] = project(gx, gy);
+        if (px >= 0 && py >= 0 && px < w && py < h) paperSamples.push(sampleGray(gray, w, h, px, py));
+      }
+    }
+    const globalRef = Math.max(60, percentile(paperSamples, 0.85));
+
+    const qScores = LAYOUT.questions.map((q, qi) => {
+      const off = qi < 10 ? offLeft : offRight;
+      return q.bubbles.map((b) => measureBubble(gray, w, h, project, b.x + off.dx, b.y + off.dy, LAYOUT.Q_RADIUS, globalRef, false));
     });
-    const number = digits.every((d) => d >= 0) ? digits.join('') : '';
 
-    return { ok: true, answers, digits, number, project, corners, cands, width: w, height: h };
+    const dScores = LAYOUT.digitCols.map((col) =>
+      col.map((b) => measureBubble(gray, w, h, project, b.x + offDigit.dx, b.y + offDigit.dy, LAYOUT.D_RADIUS, globalRef, true))
+    );
+
+    const { answers, digits, number } = classifyFromScores(qScores, dScores);
+    const offsets = { left: offLeft, right: offRight, digit: offDigit };
+
+    return { ok: true, answers, digits, number, qScores, dScores, offsets, project, corners, cands, width: w, height: h };
   }
 
-  return { scan };
+  return { scan, classifyFromScores };
 })();
